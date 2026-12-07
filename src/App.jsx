@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Brain,
   Calendar,
   CheckSquare,
   FolderOpen,
@@ -23,6 +24,7 @@ import TaskList from './components/TaskList';
 import GradesManager from './components/GradesManager';
 import ExamWeekPlanner from './components/ExamWeekPlanner';
 import SchoolSchedule from './components/SchoolSchedule';
+import StudyQuizCoach from './components/StudyQuizCoach';
 import DistractionsFocus from './components/DistractionsFocus';
 import StudyChat from './components/StudyChat';
 import SubjectsManager from './components/SubjectsManager';
@@ -39,6 +41,7 @@ const NAV_PLANNING = [
   { id: 'grades', label: 'Cijfers', icon: Award },
   { id: 'exams', label: 'Toetsweek', icon: GraduationCap },
   { id: 'timetable', label: 'Schoolrooster', icon: Table },
+  { id: 'quiz', label: 'AI Overhoren', icon: Brain },
   { id: 'focus', label: 'Focus & Inzichten', icon: ShieldAlert },
 ];
 
@@ -298,6 +301,9 @@ export default function App() {
           )}
           {activeTab === 'timetable' && (
             <SchoolSchedule state={state} onStateChange={setState} onToast={showToast} />
+          )}
+          {activeTab === 'quiz' && (
+            <StudyQuizCoach state={state} onStateChange={setState} onToast={showToast} />
           )}
           {activeTab === 'focus' && (
             <DistractionsFocus state={state} onStateChange={setState} onToast={showToast} />

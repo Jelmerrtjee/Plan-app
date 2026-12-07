@@ -16,6 +16,7 @@ import {
   generateExamWeekTasks,
   learnFromCompletedSession,
   predictTaskDuration,
+  splitTaskIntoSubtasks,
   answerStudyChat,
   todayYMD,
 } from './aiEngine.js';
@@ -73,6 +74,8 @@ function buildFullState(userId, userAccount) {
     scratchpadNotes: userData.scratchpadNotes.slice(0, 30),
     grades: userData.grades || [],
     lowTimeToday: userData.lowTimeToday || { date: null, active: false, maxMinutes: 45 },
+    flashcards: userData.flashcards || [],
+    energyToday: userData.energyToday || { date: null, level: 'normal' },
     sessions: userData.sessions.slice(-60),
     aiHistory: userData.aiHistory,
     schedule,
@@ -705,6 +708,79 @@ app.post('/api/low-time', authMiddleware, (req, res) => {
       active: Boolean(active),
       maxMinutes: Math.max(15, Math.min(240, Number(maxMinutes || 45))),
     };
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+// ==================== V4: AI OPSPLITSEN, ENERGIE & OVERHOOR-COACH ====================
+
+app.post('/api/tasks/:id/split', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const idx = data.tasks.findIndex((t) => t.id === req.params.id);
+    if (idx === -1) return data;
+    const task = data.tasks[idx];
+    const sub = data.subjects.find((s) => s.id === task.subjectId);
+    const subtasks = splitTaskIntoSubtasks(task, sub, data.profile).map((st) => createTaskObject(st, data.subjects));
+    data.tasks.splice(idx, 1, ...subtasks);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/energy', authMiddleware, (req, res) => {
+  const level = ['low', 'normal', 'high'].includes(req.body?.level) ? req.body.level : 'normal';
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.energyToday = { date: todayYMD(), level };
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/flashcards', authMiddleware, (req, res) => {
+  const { subjectId, question, answer } = req.body || {};
+  if (!question || !answer) return res.status(400).json({ error: 'Vul een vraag en antwoord in.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const sub = data.subjects.find((s) => s.id === subjectId) || data.subjects[0];
+    data.flashcards.unshift({
+      id: `fc-${crypto.randomBytes(4).toString('hex')}`,
+      subjectId: sub?.id || '',
+      subjectName: sub?.name || 'Algemeen',
+      question: String(question).trim(),
+      answer: String(answer).trim(),
+      box: 1, // Leitner box 1..5
+      reviews: 0,
+      lastReviewed: null,
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.post('/api/flashcards/:id/review', authMiddleware, (req, res) => {
+  const { rating } = req.body || {}; // 'again' | 'hard' | 'easy'
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const fc = data.flashcards.find((c) => c.id === req.params.id);
+    if (fc) {
+      fc.reviews = (fc.reviews || 0) + 1;
+      fc.lastReviewed = new Date().toISOString();
+      if (rating === 'again') fc.box = 1;
+      else if (rating === 'hard') fc.box = Math.max(1, fc.box);
+      else fc.box = Math.min(5, (fc.box || 1) + 1);
+    }
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.delete('/api/flashcards/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.flashcards = data.flashcards.filter((c) => c.id !== req.params.id);
     return data;
   });
   res.json(buildFullState(user.id, user));

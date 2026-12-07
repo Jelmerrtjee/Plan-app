@@ -133,6 +133,9 @@ export default function GradesManager({ state, onStateChange, onToast }) {
         </div>
       </section>
 
+      {/* V4: AI "Wat moet ik halen?" Calculator */}
+      <TargetGradeCalculator subjects={subjects} grades={grades} />
+
       {/* Nieuw cijfer + dynamische reflectie */}
       <form onSubmit={handleAdd} className="card stack-sm">
         <div style={{ fontWeight: 600, fontSize: 14 }}>Nieuw cijfer invoeren</div>
@@ -301,5 +304,56 @@ export default function GradesManager({ state, onStateChange, onToast }) {
         )}
       </div>
     </div>
+  );
+}
+
+function TargetGradeCalculator({ subjects, grades }) {
+  const [subId, setSubId] = useState(subjects[0]?.id || '');
+  const [target, setTarget] = useState('5.5');
+  const [nextWeight, setNextWeight] = useState('2');
+
+  const activeSub = subjects.find((s) => s.id === subId) || subjects[0];
+  const subGrades = grades.filter((g) => g.subjectId === (activeSub?.id || ''));
+  let wSum = 0;
+  let wTotal = 0;
+  for (const g of subGrades) {
+    const w = Math.max(0.5, Number(g.weight || 1));
+    wSum += Number(g.grade || 0) * w;
+    wTotal += w;
+  }
+  const nw = Math.max(0.5, Number(nextWeight || 1));
+  const tgt = Number(String(target).replace(',', '.')) || 5.5;
+  const needed = (tgt * (wTotal + nw) - wSum) / nw;
+  const neededText = needed <= 1 ? '1,0 (al veilig!)' : needed > 10 ? `${needed.toFixed(1).replace('.', ',')} (niet haalbaar in 1 toets)` : needed.toFixed(1).replace('.', ',');
+
+  return (
+    <section className="card stack-sm" style={{ background: 'var(--surface-subtle)' }}>
+      <div style={{ fontWeight: 600, fontSize: 14 }}>
+        <Sparkles size={14} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+        AI Cijfer-Calculator — Wat moet ik halen?
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, alignItems: 'end' }}>
+        <div className="field">
+          <label>Vak</label>
+          <select className="select" value={activeSub?.id || ''} onChange={(e) => setSubId(e.target.value)}>
+            {subjects.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label>Gewenst gemiddelde</label>
+          <input type="number" step="0.1" min="1" max="10" className="input" value={target} onChange={(e) => setTarget(e.target.value)} />
+        </div>
+        <div className="field">
+          <label>Weging volgende toets</label>
+          <input type="number" step="0.5" min="0.5" max="10" className="input" value={nextWeight} onChange={(e) => setNextWeight(e.target.value)} />
+        </div>
+        <div style={{ padding: '9px 12px', borderRadius: 'var(--radius-sm)', background: 'var(--surface)', border: '1px solid var(--border)' }}>
+          <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Minimaal halen voor {activeSub?.name}</div>
+          <div style={{ fontSize: 17, fontWeight: 700 }}>{neededText}</div>
+        </div>
+      </div>
+    </section>
   );
 }

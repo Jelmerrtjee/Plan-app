@@ -66,6 +66,10 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
     onStateChange(await api.deleteTask(id));
   }
 
+  async function handleSplitTask(id) {
+    onStateChange(await api.splitTask(id));
+  }
+
   const filtered = tasks.filter((t) => {
     if (filterStatus === 'todo' && t.status === 'completed') return false;
     if (filterStatus === 'completed' && t.status !== 'completed') return false;
@@ -240,6 +244,16 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
                 </div>
               </div>
               <div className="task-actions">
+                {task.status !== 'completed' && (task.prediction?.studyMinutes || 0) >= 40 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => handleSplitTask(task.id)}
+                    title="Laat de AI deze grote taak opsplitsen in 3 behapbare blokken"
+                  >
+                    AI Splits
+                  </button>
+                )}
                 {task.status !== 'completed' && (
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => onStartTask(task)}>
                     <Play size={13} /> Start

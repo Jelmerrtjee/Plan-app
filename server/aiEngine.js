@@ -128,6 +128,64 @@ export function computeGradeInsights(userData) {
   };
 }
 
+/**
+ * V4: AI "Wat moet ik halen?" Calculator.
+ */
+export function calculateNeededGrade(userData, subjectId, targetAverage = 5.5, nextWeight = 2) {
+  const subGrades = (userData.grades || []).filter((g) => g.subjectId === subjectId);
+  let wSum = 0;
+  let wTotal = 0;
+  for (const g of subGrades) {
+    const w = Math.max(0.5, Number(g.weight || 1));
+    wSum += Number(g.grade || 0) * w;
+    wTotal += w;
+  }
+  const nw = Math.max(0.5, Number(nextWeight || 1));
+  const target = Number(targetAverage || 5.5);
+  const needed = (target * (wTotal + nw) - wSum) / nw;
+  const rounded = Number(needed.toFixed(1));
+  return {
+    currentAverage: wTotal > 0 ? Number((wSum / wTotal).toFixed(2)) : null,
+    targetAverage: target,
+    nextWeight: nw,
+    neededGrade: rounded,
+    achievable: rounded <= 10.0,
+    alreadySafe: rounded <= 1.0,
+  };
+}
+
+/**
+ * V4: AI Slimme Taak-Splitsing — breekt een grote taak op in 3 behapbare blokken.
+ */
+export function splitTaskIntoSubtasks(task, subject, profile) {
+  const pred = predictTaskDuration(task, subject, profile);
+  const total = Math.max(45, pred.studyMinutes);
+  const today = todayYMD();
+  const dl = task.deadline || addDaysYMD(today, 2);
+  const daysAvail = Math.max(0, daysBetween(today, dl));
+
+  const steps = [
+    { label: 'Deel 1: Overzicht & kern lezen', ratio: 0.3, offset: 0 },
+    { label: 'Deel 2: Oefenen & uitwerken', ratio: 0.45, offset: daysAvail >= 2 ? 1 : 0 },
+    { label: 'Deel 3: Controleren & herhalen', ratio: 0.25, offset: daysAvail >= 3 ? 2 : daysAvail >= 1 ? 1 : 0 },
+  ];
+
+  return steps.map((st) => {
+    const mins = Math.max(15, Math.round((total * st.ratio) / 5) * 5);
+    return {
+      subjectId: task.subjectId,
+      subjectName: subject?.name || task.subjectName || 'Algemeen',
+      title: `${task.title} — ${st.label}`,
+      priority: task.priority,
+      size: mins >= 50 ? 'large' : mins >= 30 ? 'medium' : 'small',
+      difficulty: task.difficulty,
+      manualMinutes: mins,
+      deadline: dl,
+      scheduledDate: addDaysYMD(today, st.offset),
+    };
+  });
+}
+
 export function getVacationForDate(userData, ymd) {
   for (const vac of userData.vacations || []) {
     if (vac.startDate && vac.endDate && ymd >= vac.startDate && ymd <= vac.endDate) return vac;

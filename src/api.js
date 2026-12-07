@@ -75,6 +75,14 @@ export const api = {
   deleteGrade: (id) => request(`/api/grades/${id}`, { method: 'DELETE' }),
   setLowTime: (payload) => request('/api/low-time', { method: 'POST', body: JSON.stringify(payload) }),
 
+  // V4: AI Opsplitsen, Energie & Overhoor-Coach
+  splitTask: (id) => request(`/api/tasks/${id}/split`, { method: 'POST' }),
+  setEnergy: (level) => request('/api/energy', { method: 'POST', body: JSON.stringify({ level }) }),
+  addFlashcard: (payload) => request('/api/flashcards', { method: 'POST', body: JSON.stringify(payload) }),
+  reviewFlashcard: (id, rating) =>
+    request(`/api/flashcards/${id}/review`, { method: 'POST', body: JSON.stringify({ rating }) }),
+  deleteFlashcard: (id) => request(`/api/flashcards/${id}`, { method: 'DELETE' }),
+
   // Resources & Calendar & Chat
   addResource: (payload) => request('/api/resources', { method: 'POST', body: JSON.stringify(payload) }),
   uploadResourcePdf: (formData) => request('/api/resources/upload', { method: 'POST', body: formData }),

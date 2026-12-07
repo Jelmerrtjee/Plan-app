@@ -117,6 +117,9 @@ export function createDefaultUserData(name) {
     // V3: Cijfers met weging & reflecties + Weinig-tijd modus
     grades: [],
     lowTimeToday: { date: null, active: false, maxMinutes: 45 },
+    // V4: AI Overhoor-Flashcards (Leitner spaced repetition) & Energieprofiel
+    flashcards: [],
+    energyToday: { date: null, level: 'normal' }, // 'low' | 'normal' | 'high'
     sessions: [],
     aiHistory: {
       concentrationSamples: [],
@@ -135,6 +138,7 @@ function hydrateV2Defaults(data) {
     data.profile.dinnerEnd = '18:45';
   }
   if (!data.profile.theme) data.profile.theme = 'light';
+  if (!data.profile.chronotype) data.profile.chronotype = 'afternoon';
   if (!Array.isArray(data.schoolTimetable)) data.schoolTimetable = [];
   if (!Array.isArray(data.examWeeks)) data.examWeeks = [];
   if (!Array.isArray(data.vacations)) data.vacations = [];
@@ -143,6 +147,8 @@ function hydrateV2Defaults(data) {
   if (!Array.isArray(data.scratchpadNotes)) data.scratchpadNotes = [];
   if (!Array.isArray(data.grades)) data.grades = [];
   if (!data.lowTimeToday) data.lowTimeToday = { date: null, active: false, maxMinutes: 45 };
+  if (!Array.isArray(data.flashcards)) data.flashcards = [];
+  if (!data.energyToday) data.energyToday = { date: null, level: 'normal' };
   return data;
 }
 
