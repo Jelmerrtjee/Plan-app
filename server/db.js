@@ -114,6 +114,9 @@ export function createDefaultUserData(name) {
     distractionLogs: [],
     // V2: Snelle brain-dump notities tijdens focus
     scratchpadNotes: [],
+    // V3: Cijfers met weging & reflecties + Weinig-tijd modus
+    grades: [],
+    lowTimeToday: { date: null, active: false, maxMinutes: 45 },
     sessions: [],
     aiHistory: {
       concentrationSamples: [],
@@ -138,6 +141,8 @@ function hydrateV2Defaults(data) {
   if (!Array.isArray(data.distractions)) data.distractions = structuredClone(DEFAULT_DISTRACTIONS);
   if (!Array.isArray(data.distractionLogs)) data.distractionLogs = [];
   if (!Array.isArray(data.scratchpadNotes)) data.scratchpadNotes = [];
+  if (!Array.isArray(data.grades)) data.grades = [];
+  if (!data.lowTimeToday) data.lowTimeToday = { date: null, active: false, maxMinutes: 45 };
   return data;
 }
 

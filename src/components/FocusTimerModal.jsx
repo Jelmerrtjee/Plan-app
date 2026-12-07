@@ -16,6 +16,7 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
 
   const [running, setRunning] = useState(true);
   const [onBreak, setOnBreak] = useState(false);
+  const [postBreakReminder, setPostBreakReminder] = useState(false);
   const [studySeconds, setStudySeconds] = useState(0);
   const [segmentSeconds, setSegmentSeconds] = useState(0);
   const [breakSecondsLeft, setBreakSecondsLeft] = useState(0);
@@ -29,12 +30,13 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
   const triggeredBreaksRef = useRef(new Set());
 
   useEffect(() => {
-    if (!running) return;
+    if (!running || postBreakReminder) return;
     const id = setInterval(() => {
       if (onBreak) {
         setBreakSecondsLeft((prev) => {
           if (prev <= 1) {
             setOnBreak(false);
+            setPostBreakReminder(true); // V3: Na elke pauze afleiding-herinnering tonen!
             return 0;
           }
           return prev - 1;
@@ -45,7 +47,7 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [running, onBreak]);
+  }, [running, onBreak, postBreakReminder]);
 
   const currentStudyMin = Math.floor(studySeconds / 60);
   const suggestedBreak = breakPlan.find(
@@ -59,6 +61,18 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
     setBreaksTaken((b) => b + 1);
     setBreakSecondsLeft(minutes * 60);
     setOnBreak(true);
+    setPostBreakReminder(false);
+    setRunning(true);
+  }
+
+  function endBreakEarly() {
+    setOnBreak(false);
+    setBreakSecondsLeft(0);
+    setPostBreakReminder(true); // Ook na handmatig beëindigen van pauze: denk aan je afleidingen!
+  }
+
+  function resumeAfterReminder() {
+    setPostBreakReminder(false);
     setRunning(true);
   }
 
@@ -115,17 +129,56 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
           </button>
         </div>
 
-        {onBreak ? (
+        {/* V3: Post-break afleiding-herinnering */}
+        {postBreakReminder ? (
+          <div className="stack" style={{ padding: '8px 0' }}>
+            <div
+              style={{
+                padding: 16,
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border-strong)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15, marginBottom: 6 }}>
+                <ShieldAlert size={16} /> Pauze voorbij — denk even aan je afleidingen!
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 12 }}>
+                Check kort jouw grootste afleidingen voordat je weer begint:
+              </p>
+              <div className="stack-sm">
+                {(distractions.length > 0 ? distractions.slice(0, 4) : [{ id: 'def', name: 'Telefoon / Meldingen', fix: 'Leg je telefoon buiten bereik' }]).map((d) => (
+                  <div
+                    key={d.id}
+                    style={{
+                      padding: '8px 11px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border)',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <strong>{d.name}</strong>
+                    <div style={{ color: 'var(--ink-muted)' }}>→ {d.fix}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary" style={{ width: '100%' }} onClick={resumeAfterReminder}>
+              <Play size={14} /> Ik ben weer scherp — verder met studeren
+            </button>
+          </div>
+        ) : onBreak ? (
           <div style={{ textAlign: 'center', padding: '12px 0' }}>
             <div className="tag" style={{ marginBottom: 8 }}>
               <Coffee size={13} /> Pauze bezig
             </div>
             <div className="timer-display">{formatClock(breakSecondsLeft)}</div>
             <p style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 18 }}>
-              Even weg van je scherm, drink wat water — daarna ga je weer scherp door.
+              Even weg van je scherm, drink wat water — na de pauze herinnert PlanWerk je kort aan je afleidingen.
             </p>
-            <button type="button" className="btn btn-secondary" onClick={() => { setOnBreak(false); setBreakSecondsLeft(0); }}>
-              Pauze overslaan & verdergaan
+            <button type="button" className="btn btn-secondary" onClick={endBreakEarly}>
+              Pauze beëindigen & verdergaan
             </button>
           </div>
         ) : (
@@ -157,21 +210,24 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
                   <strong>AI Pauze-advies:</strong> Neem nu een {suggestedBreak.type} ({suggestedBreak.duration}m).
                 </div>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => startBreak(suggestedBreak.duration, suggestedBreak.afterMinute)}>
-                  <Coffee size={13} /> Pauze
+                  <Coffee size={13} /> Start pauze
                 </button>
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRunning((r) => !r)}>
                 {running ? <Pause size={14} /> : <Play size={14} />}
                 {running ? 'Pauzeer' : 'Hervat'}
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => startBreak(profile?.breakShortMinutes || 5)}>
-                <Coffee size={14} /> Pauze ({profile?.breakShortMinutes || 5}m)
+                <Coffee size={14} /> Korte pauze ({profile?.breakShortMinutes || 5}m)
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => startBreak(profile?.breakLongMinutes || 15)}>
+                <Coffee size={14} /> Lange pauze ({profile?.breakLongMinutes || 15}m)
               </button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowDistractionPicker((v) => !v)}>
-                <ShieldAlert size={14} /> Ik was afgeleid
+                <ShieldAlert size={14} /> Afgeleid
               </button>
             </div>
 
@@ -194,7 +250,6 @@ export default function FocusTimerModal({ task, profile, distractions = [], onSt
               </div>
             )}
 
-            {/* Quick Brain Dump */}
             <form onSubmit={saveBrainDump} style={{ display: 'flex', gap: 6 }}>
               <input
                 className="input"

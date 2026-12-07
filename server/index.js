@@ -71,6 +71,8 @@ function buildFullState(userId, userAccount) {
     distractions: userData.distractions,
     distractionLogs: userData.distractionLogs.slice(-60),
     scratchpadNotes: userData.scratchpadNotes.slice(0, 30),
+    grades: userData.grades || [],
+    lowTimeToday: userData.lowTimeToday || { date: null, active: false, maxMinutes: 45 },
     sessions: userData.sessions.slice(-60),
     aiHistory: userData.aiHistory,
     schedule,
@@ -651,6 +653,58 @@ app.delete('/api/scratchpad/:id', authMiddleware, (req, res) => {
   const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.scratchpadNotes = data.scratchpadNotes.filter((n) => n.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+// ==================== V3: CIJFERS & WEINIG-TIJD MODUS ====================
+
+app.post('/api/grades', authMiddleware, (req, res) => {
+  const { subjectId, title, grade, weight, date, whatWentWrong, whatWentWell, whatCanBeBetter } = req.body || {};
+  const numGrade = Number(grade);
+  if (!Number.isFinite(numGrade) || numGrade < 1 || numGrade > 10) {
+    return res.status(400).json({ error: 'Vul een geldig cijfer in tussen 1,0 en 10,0.' });
+  }
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const sub = data.subjects.find((s) => s.id === subjectId) || data.subjects[0];
+    data.grades.unshift({
+      id: `grd-${crypto.randomBytes(4).toString('hex')}`,
+      subjectId: sub?.id || subjectId || '',
+      subjectName: sub?.name || 'Vak',
+      title: String(title || 'Toets').trim(),
+      grade: Number(numGrade.toFixed(1)),
+      weight: Math.max(0.5, Number(weight || 1)),
+      date: date || todayYMD(),
+      whatWentWrong: numGrade < 5.5 ? String(whatWentWrong || '').trim() : '',
+      whatWentWell: numGrade >= 5.5 ? String(whatWentWell || '').trim() : '',
+      whatCanBeBetter: numGrade >= 5.5 ? String(whatCanBeBetter || '').trim() : '',
+      createdAt: new Date().toISOString(),
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/grades/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.grades = data.grades.filter((g) => g.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/low-time', authMiddleware, (req, res) => {
+  const { active, maxMinutes = 45 } = req.body || {};
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.lowTimeToday = {
+      date: todayYMD(),
+      active: Boolean(active),
+      maxMinutes: Math.max(15, Math.min(240, Number(maxMinutes || 45))),
+    };
     return data;
   });
   res.json(buildFullState(user.id, user));

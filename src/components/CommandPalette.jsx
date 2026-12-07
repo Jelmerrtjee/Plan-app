@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Calendar,
   CheckSquare,
@@ -30,6 +31,7 @@ export default function CommandPalette({ open, theme, onClose, onNavigate, onAct
   const commands = [
     { id: 'nav-today', label: 'Ga naar Vandaag (AI Dagoverzicht)', icon: LayoutDashboard, run: () => onNavigate('today') },
     { id: 'nav-tasks', label: 'Ga naar Schoolwerk', icon: CheckSquare, run: () => onNavigate('tasks') },
+    { id: 'nav-grades', label: 'Ga naar Cijfers & AI Reflectie', icon: Award, run: () => onNavigate('grades') },
     { id: 'nav-exams', label: 'Ga naar Toetsweek Planner', icon: GraduationCap, run: () => onNavigate('exams') },
     { id: 'nav-timetable', label: 'Ga naar Schoolrooster', icon: Table, run: () => onNavigate('timetable') },
     { id: 'nav-focus', label: 'Ga naar Focus, Afleidingen & Inzichten', icon: ShieldAlert, run: () => onNavigate('focus') },

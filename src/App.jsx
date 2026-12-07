@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Award,
   BookOpen,
   Calendar,
   CheckSquare,
@@ -19,6 +20,7 @@ import AuthScreen from './components/AuthScreen';
 import OnboardingWizard from './components/OnboardingWizard';
 import DailyBriefing from './components/DailyBriefing';
 import TaskList from './components/TaskList';
+import GradesManager from './components/GradesManager';
 import ExamWeekPlanner from './components/ExamWeekPlanner';
 import SchoolSchedule from './components/SchoolSchedule';
 import DistractionsFocus from './components/DistractionsFocus';
@@ -34,6 +36,7 @@ import CommandPalette from './components/CommandPalette';
 const NAV_PLANNING = [
   { id: 'today', label: 'Vandaag', icon: LayoutDashboard },
   { id: 'tasks', label: 'Schoolwerk', icon: CheckSquare },
+  { id: 'grades', label: 'Cijfers', icon: Award },
   { id: 'exams', label: 'Toetsweek', icon: GraduationCap },
   { id: 'timetable', label: 'Schoolrooster', icon: Table },
   { id: 'focus', label: 'Focus & Inzichten', icon: ShieldAlert },
@@ -277,13 +280,18 @@ export default function App() {
           {activeTab === 'today' && (
             <DailyBriefing
               state={state}
+              onStateChange={setState}
               onStartTask={(task) => setActiveTimerTask(task)}
               onOpenAfterSchool={() => setShowAfterSchool(true)}
               onOpenEndOfDay={() => setShowEndOfDay(true)}
+              onToast={showToast}
             />
           )}
           {activeTab === 'tasks' && (
             <TaskList state={state} onStateChange={setState} onStartTask={(task) => setActiveTimerTask(task)} />
+          )}
+          {activeTab === 'grades' && (
+            <GradesManager state={state} onStateChange={setState} onToast={showToast} />
           )}
           {activeTab === 'exams' && (
             <ExamWeekPlanner state={state} onStateChange={setState} onToast={showToast} />

@@ -70,6 +70,11 @@ export const api = {
   addScratchpadNote: (text) => request('/api/scratchpad', { method: 'POST', body: JSON.stringify({ text }) }),
   deleteScratchpadNote: (id) => request(`/api/scratchpad/${id}`, { method: 'DELETE' }),
 
+  // V3: Cijfers & Weinig-tijd modus
+  addGrade: (payload) => request('/api/grades', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteGrade: (id) => request(`/api/grades/${id}`, { method: 'DELETE' }),
+  setLowTime: (payload) => request('/api/low-time', { method: 'POST', body: JSON.stringify(payload) }),
+
   // Resources & Calendar & Chat
   addResource: (payload) => request('/api/resources', { method: 'POST', body: JSON.stringify(payload) }),
   uploadResourcePdf: (formData) => request('/api/resources/upload', { method: 'POST', body: formData }),

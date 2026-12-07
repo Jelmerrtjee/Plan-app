@@ -1,12 +1,13 @@
 /**
- * PlanWerk V2 Custom AI Engine (100% gratis, lokaal, adaptief).
+ * PlanWerk V3 Slimme Adaptieve AI Engine (100% gratis, lokaal, zelflerend).
  *
- * V2 Uitbreidingen:
- * - Gebruikt het echte Schoolrooster (laatste lesuur per dag) + eigen studietijden per weekdag + avondeten.
- * - Houdt rekening met Vakanties & vrije dagen (volledig vrij of lichte vakantiemodus).
- * - Ondersteunt vastgepinde taken op een zelf gekozen tijdstip (preferredStartTime).
- * - Spaced-Repetition Toetsweek Generator (verdeelt elke toets over slimme herhaalblokken).
- * - Afleiding- & Focus-Score analyse + Studie-streak & weekstatistieken.
+ * V3 Intelligentie:
+ * 1. Cijfer-analyse: berekent gewogen gemiddelden per vak, detecteert onvoldoendes (< 5.5) en kantje-boord (5.5-6.4),
+ *    verhoogt automatisch taakprioriteiten & urgentie voor zwakke vakken, en verwerkt reflecties ("wat ging fout/beter").
+ * 2. Weinig-tijd Triage Modus: als de leerling aangeeft vandaag weinig tijd te hebben (bijv. 45 min),
+ *    selecteert de AI de meest kritieke taken op basis van cijfers + deadline en genereert slimme weinig-tijd tips.
+ * 3. AI Stress-Detector: meet werkdruk, onvoldoendes, toetsen en afleidingen -> biedt bij stress direct
+ *    rustgevende hulp, relevante hulpmiddelen (PDF's/websites) en 1-klik herplanning.
  */
 
 const SIZE_BASE_MINUTES = {
@@ -50,41 +51,102 @@ export function addDaysYMD(ymd, days) {
 export function daysBetween(ymdA, ymdB) {
   const [y1, m1, d1] = ymdA.split('-').map(Number);
   const [y2, m2, d2] = ymdB.split('-').map(Number);
-  const a = new Date(y1, m1 - 1, d1);
-  const b = new Date(y2, m2 - 1, d2);
-  return Math.round((b - a) / (24 * 60 * 60 * 1000));
+  return Math.round((new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1)) / 86400000);
+}
+
+/**
+ * V3: Berekent gewogen gemiddelde per vak, totaal gemiddelde en AI-prioriteitsboost.
+ */
+export function computeGradeInsights(userData) {
+  const grades = userData.grades || [];
+  const bySubject = {};
+  let overallWeightedSum = 0;
+  let overallWeight = 0;
+
+  for (const sub of userData.subjects || []) {
+    const subGrades = grades.filter((g) => g.subjectId === sub.id);
+    if (subGrades.length === 0) {
+      bySubject[sub.id] = {
+        subjectId: sub.id,
+        subjectName: sub.name,
+        average: null,
+        count: 0,
+        status: 'none',
+        priorityBoost: 0,
+        latestMistake: null,
+        latestImprovement: null,
+      };
+      continue;
+    }
+
+    let wSum = 0;
+    let wTotal = 0;
+    for (const g of subGrades) {
+      const val = Number(g.grade || 0);
+      const w = Math.max(0.5, Number(g.weight || 1));
+      wSum += val * w;
+      wTotal += w;
+    }
+    const avg = Number((wSum / wTotal).toFixed(2));
+    overallWeightedSum += avg;
+    overallWeight += 1;
+
+    const latest = subGrades[0];
+    let status = 'strong';
+    let priorityBoost = 0;
+    if (avg < 5.5) {
+      status = 'failing'; // Onvoldoende -> AI verhoogt prioriteit naar Hoog!
+      priorityBoost = 2.6;
+    } else if (avg < 6.5) {
+      status = 'borderline'; // Kantje boord -> AI geeft extra aandacht
+      priorityBoost = 1.1;
+    }
+
+    bySubject[sub.id] = {
+      subjectId: sub.id,
+      subjectName: sub.name,
+      average: avg,
+      count: subGrades.length,
+      status,
+      priorityBoost,
+      latestMistake: subGrades.find((g) => g.whatWentWrong)?.whatWentWrong || null,
+      latestGood: subGrades.find((g) => g.whatWentWell)?.whatWentWell || null,
+      latestImprovement: subGrades.find((g) => g.whatCanBeBetter)?.whatCanBeBetter || null,
+      latestGrade: latest ? Number(latest.grade) : null,
+    };
+  }
+
+  const failingSubjects = Object.values(bySubject).filter((s) => s.status === 'failing');
+  const borderlineSubjects = Object.values(bySubject).filter((s) => s.status === 'borderline');
+  const overallAverage = overallWeight > 0 ? Number((overallWeightedSum / overallWeight).toFixed(2)) : null;
+
+  return {
+    bySubject,
+    failingSubjects,
+    borderlineSubjects,
+    overallAverage,
+  };
 }
 
 export function getVacationForDate(userData, ymd) {
   for (const vac of userData.vacations || []) {
-    if (vac.startDate && vac.endDate && ymd >= vac.startDate && ymd <= vac.endDate) {
-      return vac;
-    }
+    if (vac.startDate && vac.endDate && ymd >= vac.startDate && ymd <= vac.endDate) return vac;
   }
   return null;
 }
 
-export function getSchoolEndForWeekday(userData, weekday) {
-  const classes = (userData.schoolTimetable || []).filter((c) => Number(c.dayOfWeek) === weekday);
-  if (classes.length > 0) {
-    const latestEnd = Math.max(...classes.map((c) => timeToMinutes(c.endTime)));
-    return latestEnd;
-  }
-  const dayWin = userData.profile?.studyWindowsByDay?.[weekday];
-  if (dayWin?.start) return timeToMinutes(dayWin.start);
-  return timeToMinutes(userData.profile?.schoolEndTime || '15:30');
-}
-
-export function predictTaskDuration(task, subject, profile) {
+export function predictTaskDuration(task, subject, profile, gradeInsight = null) {
   const sizeBase = SIZE_BASE_MINUTES[task.size] || 40;
   const difficulty = Number(task.difficulty ?? subject?.defaultDifficulty ?? 3);
   const diffFactor = 0.62 + difficulty * 0.13 + (difficulty >= 4 ? (difficulty - 3) * 0.08 : 0);
   const subjectMultiplier = Number(subject?.speedMultiplier || 1.0);
+  // Als het vak onder een 5.5 staat, geeft de AI 12% extra zorgvuldigheidstijd
+  const gradeCareFactor = gradeInsight?.status === 'failing' ? 1.12 : 1.0;
 
-  let predicted = sizeBase * diffFactor * subjectMultiplier;
+  let predicted = sizeBase * diffFactor * subjectMultiplier * gradeCareFactor;
 
   if (task.manualMinutes && Number(task.manualMinutes) > 0) {
-    const learnedConfidence = Math.min(0.6, (subject?.completedCount || 0) * 0.1);
+    const learnedConfidence = Math.min(0.55, (subject?.completedCount || 0) * 0.1);
     const manualAdjusted = Number(task.manualMinutes) * subjectMultiplier;
     predicted = manualAdjusted * (1 - learnedConfidence) + predicted * learnedConfidence;
   }
@@ -169,9 +231,7 @@ export function learnFromCompletedSession(userData, session) {
         avgFocusMinutes: Math.round(avgFocus),
         newConcentrationMinutes: newConc,
       });
-      if (userData.aiHistory.concentrationSamples.length > 40) {
-        userData.aiHistory.concentrationSamples.shift();
-      }
+      if (userData.aiHistory.concentrationSamples.length > 40) userData.aiHistory.concentrationSamples.shift();
       if (newConc !== oldConc) {
         logs.push(`Concentratieduur automatisch aangepast van ${oldConc} min naar ${newConc} min.`);
       }
@@ -196,7 +256,6 @@ export function getBlockedIntervalsForDate(userData, ymd) {
   const buffer = Number(userData.profile.sportBufferMinutes ?? 30);
   const intervals = [];
 
-  // 1. Google Calendar events
   for (const ev of userData.calendar?.importedEvents || []) {
     if (ev.date === ymd) {
       const start = timeToMinutes(ev.startTime);
@@ -214,7 +273,6 @@ export function getBlockedIntervalsForDate(userData, ymd) {
     }
   }
 
-  // 2. Handmatige sport/activiteiten
   for (const ev of userData.calendar?.manualEvents || []) {
     const matchesDate = ev.date === ymd;
     const matchesRecurring = Array.isArray(ev.daysOfWeek) && ev.daysOfWeek.includes(weekday);
@@ -234,7 +292,6 @@ export function getBlockedIntervalsForDate(userData, ymd) {
     }
   }
 
-  // 3. Avondeten-blok (instelbaar door gebruiker)
   if (userData.profile.dinnerEnabled && userData.profile.dinnerStart && userData.profile.dinnerEnd) {
     const ds = timeToMinutes(userData.profile.dinnerStart);
     const de = timeToMinutes(userData.profile.dinnerEnd);
@@ -258,14 +315,14 @@ export function getBlockedIntervalsForDate(userData, ymd) {
 function getFreeWindowsForDate(userData, ymd, isToday = false) {
   const vacation = getVacationForDate(userData, ymd);
   if (vacation && vacation.mode === 'full_rest') {
-    return { windows: [], maxMinutes: 0, vacation };
+    return { windows: [], maxMinutes: 0, vacation, isLowTime: false };
   }
 
   const [y, m, d] = ymd.split('-').map(Number);
   const weekday = new Date(y, m - 1, d).getDay();
   const dayWin = userData.profile?.studyWindowsByDay?.[weekday];
   if (dayWin && dayWin.enabled === false) {
-    return { windows: [], maxMinutes: 0, vacation };
+    return { windows: [], maxMinutes: 0, vacation, isLowTime: false };
   }
 
   const isWeekend = weekday === 0 || weekday === 6;
@@ -276,7 +333,6 @@ function getFreeWindowsForDate(userData, ymd, isToday = false) {
     ? 10 * 60
     : timeToMinutes(userData.profile.schoolEndTime || '15:30') + 15;
 
-  // Als er een schoolrooster is voor deze dag en geen vakantie, start minstens 15 min na laatste lesuur
   if (!vacation && timetableClasses.length > 0) {
     const latestClassEnd = Math.max(...timetableClasses.map((c) => timeToMinutes(c.endTime)));
     dayStart = Math.max(dayStart, latestClassEnd + 15);
@@ -292,7 +348,7 @@ function getFreeWindowsForDate(userData, ymd, isToday = false) {
     if (nowMin > dayStart) dayStart = Math.ceil(nowMin / 5) * 5;
   }
 
-  if (dayStart >= dayEnd - 15) return { windows: [], maxMinutes: 0, vacation };
+  if (dayStart >= dayEnd - 15) return { windows: [], maxMinutes: 0, vacation, isLowTime: false };
 
   const blocked = getBlockedIntervalsForDate(userData, ymd);
   const windows = [];
@@ -307,40 +363,157 @@ function getFreeWindowsForDate(userData, ymd, isToday = false) {
     cursor = Math.max(cursor, b.end);
     if (cursor >= dayEnd) break;
   }
-
   if (cursor < dayEnd - 15) windows.push({ start: cursor, end: dayEnd });
 
-  const maxMinutes = vacation?.mode === 'light_study' ? Number(vacation.maxMinutesPerDay || 60) : 9999;
-  return { windows, maxMinutes, vacation };
+  const lowTimeActive =
+    isToday && userData.lowTimeToday?.active && userData.lowTimeToday?.date === ymd;
+
+  let maxMinutes = 9999;
+  if (vacation?.mode === 'light_study') maxMinutes = Number(vacation.maxMinutesPerDay || 60);
+  if (lowTimeActive) maxMinutes = Math.min(maxMinutes, Number(userData.lowTimeToday.maxMinutes || 45));
+
+  return { windows, maxMinutes, vacation, isLowTime: Boolean(lowTimeActive) };
+}
+
+/**
+ * V3: Berekent stress-niveau en geeft direct passende hulpmiddelen & hersteladvies.
+ */
+function assessStress(userData, todayTasks, allOpenTasks, gradeInsights, isLowTime, referenceDate) {
+  let score = 10;
+  const reasons = [];
+
+  const totalStudyToday = todayTasks.reduce((s, t) => s + t.studyMinutes, 0);
+  const urgentTasks = allOpenTasks.filter((t) => t.daysLeft <= 1 || t.effectivePriority === 'high');
+
+  if (totalStudyToday >= 135) {
+    score += 32;
+    reasons.push(`Drukke planning vandaag (${totalStudyToday} min studeren)`);
+  } else if (totalStudyToday >= 90) {
+    score += 18;
+  }
+
+  if (urgentTasks.length >= 3) {
+    score += 22;
+    reasons.push(`${urgentTasks.length} urgente of hoge-prioriteit taken tegelijk`);
+  }
+
+  if (gradeInsights.failingSubjects.length > 0) {
+    score += Math.min(25, gradeInsights.failingSubjects.length * 14);
+    reasons.push(
+      `Druk rond onvoldoende(s): ${gradeInsights.failingSubjects.map((s) => `${s.subjectName} (${s.average})`).join(', ')}`
+    );
+  }
+
+  if (isLowTime && allOpenTasks.length >= 2) {
+    score += 18;
+    reasons.push('Weinig tijd beschikbaar vandaag met meerdere openstaande taken');
+  }
+
+  // Toets binnen 3 dagen
+  const upcomingExams = (userData.examWeeks || [])
+    .flatMap((w) => w.exams || [])
+    .filter((ex) => ex.examDate && daysBetween(referenceDate, ex.examDate) >= 0 && daysBetween(referenceDate, ex.examDate) <= 3);
+  if (upcomingExams.length > 0) {
+    score += 16;
+    reasons.push(`Toets op komst binnen 3 dagen (${upcomingExams[0].subjectName})`);
+  }
+
+  const clamped = Math.min(100, score);
+  const level = clamped >= 60 ? 'high' : clamped >= 38 ? 'elevated' : 'calm';
+
+  // Verzamel direct de nuttigste hulpmiddelen voor de meest stressvolle/zwakke vakken
+  const stressSubjectIds = new Set([
+    ...gradeInsights.failingSubjects.map((s) => s.subjectId),
+    ...urgentTasks.slice(0, 3).map((t) => t.subjectId),
+  ]);
+  const helpfulResources = (userData.resources || [])
+    .filter((r) => stressSubjectIds.has(r.subjectId))
+    .slice(0, 4);
+
+  const reliefMessage =
+    level === 'high'
+      ? 'De AI merkt dat de druk vandaag flink hoog is. Adem even 1 minuut rustig in met de 4-7-8 oefening, pak alleen de belangrijkste taak of klik op "Verlicht mijn dag" om ruimte te maken.'
+      : level === 'elevated'
+      ? 'Je hebt een volle dag. Houd het overzichtelijk: begin met één klein blok van 20 min en gebruik direct je samenvattingen hieronder.'
+      : 'Je planning is mooi in balans — rustig tempo, geen overbelasting.';
+
+  return {
+    score: clamped,
+    level,
+    reasons,
+    reliefMessage,
+    helpfulResources,
+  };
+}
+
+/**
+ * V3: Genereert gerichte tips wanneer de leerling aangeeft weinig tijd te hebben.
+ */
+function buildLowTimeTips(todayTasks, deferredCount, gradeInsights, maxMinutes) {
+  const tips = [
+    `80/20-regel (${maxMinutes} min beschikbaar): lees eerst de samenvatting of leerdoelen en maak alleen de 2 moeilijkste voorbeeldopgaven — sla letterlijk overschrijven over.`,
+    'Gebruik Actief Ophalen: sluit je boek na 10 minuten en schrijf in 3 steekwoorden op wat je nog weet. Dat levert 2× zoveel op in korte tijd.',
+  ];
+  if (gradeInsights.failingSubjects.length > 0) {
+    const lowest = gradeInsights.failingSubjects[0];
+    tips.unshift(
+      `Cijfer-focus: ${lowest.subjectName} staat op een ${lowest.average}. De AI heeft dit vak voorrang gegeven.${
+        lowest.latestMistake ? ` Let extra op je vorige leerpunt: "${lowest.latestMistake}".` : ''
+      }`
+    );
+  }
+  if (deferredCount > 0) {
+    tips.push(
+      `${deferredCount} minder urgente ${deferredCount === 1 ? 'taak is' : 'taken zijn'} automatisch doorgeschoven naar morgen — focus dus zonder schuldgevoel alleen op wat nu op je lijst staat.`
+    );
+  }
+  return tips;
 }
 
 export function buildSchedule(userData, referenceDate = todayYMD()) {
   const subjectsById = Object.fromEntries((userData.subjects || []).map((s) => [s.id, s]));
+  const gradeInsights = computeGradeInsights(userData);
   const openTasks = (userData.tasks || []).filter((t) => t.status !== 'completed');
 
   const enriched = openTasks.map((task) => {
     const subject = subjectsById[task.subjectId];
-    const pred = predictTaskDuration(task, subject, userData.profile);
+    const gInfo = gradeInsights.bySubject[task.subjectId];
+    const pred = predictTaskDuration(task, subject, userData.profile, gInfo);
     const daysLeft = task.deadline ? daysBetween(referenceDate, task.deadline) : 3;
+
+    // V3: AI verhoogt effectieve prioriteit automatisch als vak < 5.5 staat!
+    let effectivePriority = task.priority;
+    let gradeBoostReason = null;
+    if (gInfo?.status === 'failing' && task.priority !== 'high') {
+      effectivePriority = 'high';
+      gradeBoostReason = `AI-prioriteit verhoogd (${gInfo.subjectName} gemiddeld ${gInfo.average})`;
+    } else if (gInfo?.status === 'failing') {
+      gradeBoostReason = `Extra focus (${gInfo.subjectName} gemiddeld ${gInfo.average})`;
+    } else if (gInfo?.status === 'borderline' && task.priority === 'low') {
+      effectivePriority = 'medium';
+      gradeBoostReason = `AI-prioriteit naar Midden (${gInfo.subjectName} gemiddeld ${gInfo.average})`;
+    }
+
     const urgencyScore = daysLeft <= 0 ? 10 : daysLeft === 1 ? 6 : daysLeft === 2 ? 3.5 : Math.max(0.5, 4 / daysLeft);
-    const prioWeight = PRIORITY_WEIGHT[task.priority] || 1.8;
+    const prioWeight = PRIORITY_WEIGHT[effectivePriority] || 1.8;
     const examBoost = task.examWeekId ? 2.5 : 0;
-    const score = urgencyScore * prioWeight + (Number(task.difficulty || 3) - 2) * 0.25 + examBoost;
+    const gradeBoost = (gInfo?.priorityBoost || 0) * 2.2;
+    const score = urgencyScore * prioWeight + gradeBoost + examBoost + (Number(task.difficulty || 3) - 2) * 0.25;
 
     return {
       ...task,
       subjectName: subject?.name || task.subjectName || 'Algemeen',
+      effectivePriority,
+      gradeBoostReason,
+      subjectAverage: gInfo?.average ?? null,
       prediction: pred,
       daysLeft,
       aiScore: Number(score.toFixed(2)),
     };
   });
 
-  // Vastgepinde taken eerst, daarna hoogste AI-score
   enriched.sort((a, b) => {
-    if (Boolean(b.preferredStartTime) !== Boolean(a.preferredStartTime)) {
-      return b.preferredStartTime ? 1 : -1;
-    }
+    if (Boolean(b.preferredStartTime) !== Boolean(a.preferredStartTime)) return b.preferredStartTime ? 1 : -1;
     return b.aiScore - a.aiScore || (b.difficulty || 3) - (a.difficulty || 3);
   });
 
@@ -358,51 +531,53 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
 
   const scheduleByDay = Object.fromEntries(days.map((d) => [d, []]));
   const unscheduled = [];
+  let deferredByLowTime = 0;
 
   for (const task of enriched) {
     const needed = task.prediction.totalWithBreaks;
     let placed = false;
 
-    // Bepaal startdag (bijv. spaced-repetition taak heeft scheduledDate)
     const candidateDays = task.scheduledDate && days.includes(task.scheduledDate)
       ? [task.scheduledDate, ...days.filter((d) => d > task.scheduledDate)]
       : days;
 
-    // 1. Als de gebruiker een exact eigen tijdstip (preferredStartTime) koos:
     if (task.preferredStartTime) {
       const targetDay = task.scheduledDate && days.includes(task.scheduledDate) ? task.scheduledDate : referenceDate;
       const startMin = timeToMinutes(task.preferredStartTime);
-      const endMin = startMin + needed;
       scheduleByDay[targetDay].push({
         taskId: task.id,
         title: task.title,
         subjectId: task.subjectId,
         subjectName: task.subjectName,
-        priority: task.priority,
+        priority: task.effectivePriority,
+        originalPriority: task.priority,
+        gradeBoostReason: task.gradeBoostReason,
+        subjectAverage: task.subjectAverage,
         difficulty: task.difficulty,
         size: task.size,
         deadline: task.deadline,
         daysLeft: task.daysLeft,
         startTime: minutesToTime(startMin),
-        endTime: minutesToTime(endMin),
+        endTime: minutesToTime(startMin + needed),
         studyMinutes: task.prediction.studyMinutes,
         breakCount: task.prediction.breakCount,
         breakMinutesTotal: task.prediction.breakMinutesTotal,
         breakPlan: task.prediction.breakPlan,
         aiScore: task.aiScore,
         pinned: true,
-        examWeekId: task.examWeekId || null,
         mustDoToday: targetDay === referenceDate,
       });
       dayMeta[targetDay].usedMinutes += task.prediction.studyMinutes;
       placed = true;
     }
 
-    // 2. Anders automatisch in beste vrije venster plaatsen
     if (!placed) {
       for (const ymd of candidateDays) {
         const meta = dayMeta[ymd];
-        if (meta.usedMinutes + task.prediction.studyMinutes > meta.maxMinutes) continue;
+        if (meta.usedMinutes + task.prediction.studyMinutes > meta.maxMinutes) {
+          if (ymd === referenceDate && meta.isLowTime) deferredByLowTime++;
+          continue;
+        }
         for (let wIdx = 0; wIdx < meta.windows.length; wIdx++) {
           const w = meta.windows[wIdx];
           if (w.end - w.start >= needed) {
@@ -413,7 +588,10 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
               title: task.title,
               subjectId: task.subjectId,
               subjectName: task.subjectName,
-              priority: task.priority,
+              priority: task.effectivePriority,
+              originalPriority: task.priority,
+              gradeBoostReason: task.gradeBoostReason,
+              subjectAverage: task.subjectAverage,
               difficulty: task.difficulty,
               size: task.size,
               deadline: task.deadline,
@@ -426,8 +604,7 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
               breakPlan: task.prediction.breakPlan,
               aiScore: task.aiScore,
               pinned: false,
-              examWeekId: task.examWeekId || null,
-              mustDoToday: ymd === referenceDate && (task.daysLeft <= 1 || task.priority === 'high'),
+              mustDoToday: ymd === referenceDate && (task.daysLeft <= 1 || task.effectivePriority === 'high'),
             });
             w.start = endMin + 10;
             meta.usedMinutes += task.prediction.studyMinutes;
@@ -444,7 +621,7 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
         taskId: task.id,
         title: task.title,
         subjectName: task.subjectName,
-        priority: task.priority,
+        priority: task.effectivePriority,
         neededMinutes: needed,
         deadline: task.deadline,
       });
@@ -456,7 +633,10 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
   }
 
   const todayTasks = scheduleByDay[referenceDate] || [];
-  const todayVacation = getVacationForDate(userData, referenceDate);
+  const todayMeta = dayMeta[referenceDate];
+  const todayVacation = todayMeta?.vacation || null;
+  const isLowTime = Boolean(todayMeta?.isLowTime);
+
   const [ty, tm, td] = referenceDate.split('-').map(Number);
   const todayWeekday = new Date(ty, tm - 1, td).getDay();
   const todayClasses = !todayVacation
@@ -465,7 +645,6 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
         .map((c) => ({
           type: 'class',
           title: `${c.subjectName}${c.room ? ` (${c.room})` : ''}`,
-          teacher: c.teacher || '',
           startTime: c.startTime,
           endTime: c.endTime,
           startMin: timeToMinutes(c.startTime),
@@ -489,21 +668,49 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
     ...todayEvents,
   ].sort((a, b) => a.startMin - b.startMin);
 
-  const dailyBriefing = generateDailyBriefing(userData, todayTasks, todayEvents, enriched, referenceDate, todayVacation);
+  const dailyBriefing = generateDailyBriefing(
+    userData,
+    todayTasks,
+    todayEvents,
+    enriched,
+    referenceDate,
+    todayVacation,
+    gradeInsights,
+    isLowTime,
+    deferredByLowTime
+  );
+  const stress = assessStress(userData, todayTasks, enriched, gradeInsights, isLowTime, referenceDate);
 
   return {
     referenceDate,
     todayVacation,
+    isLowTime,
+    lowTimeMaxMinutes: isLowTime ? userData.lowTimeToday.maxMinutes : null,
+    lowTimeTips: isLowTime
+      ? buildLowTimeTips(todayTasks, deferredByLowTime, gradeInsights, userData.lowTimeToday.maxMinutes)
+      : [],
     scheduleByDay,
     todayTimeline,
     todayEvents,
     todayClasses,
     unscheduled,
     dailyBriefing,
+    gradeInsights,
+    stress,
   };
 }
 
-function generateDailyBriefing(userData, todayTasks, todayEvents, allOpenTasks, referenceDate, todayVacation) {
+function generateDailyBriefing(
+  userData,
+  todayTasks,
+  todayEvents,
+  allOpenTasks,
+  referenceDate,
+  todayVacation,
+  gradeInsights,
+  isLowTime,
+  deferredByLowTime
+) {
   const totalStudyMin = todayTasks.reduce((sum, t) => sum + t.studyMinutes, 0);
   const totalBreakMin = todayTasks.reduce((sum, t) => sum + t.breakMinutesTotal, 0);
   const totalBreaks = todayTasks.reduce((sum, t) => sum + t.breakCount, 0);
@@ -515,14 +722,20 @@ function generateDailyBriefing(userData, todayTasks, todayEvents, allOpenTasks, 
 
   if (todayVacation && todayVacation.mode === 'full_rest') {
     headline = `Vakantie: ${todayVacation.name} — vandaag helemaal vrij!`;
-    advice = 'Je vakantiemodus staat op volledig vrij. De AI heeft al je schoolwerk automatisch om deze dagen heen gepland.';
+    advice = 'Je vakantiemodus staat op volledig vrij. De AI heeft al je schoolwerk om deze dagen heen gepland.';
+  } else if (isLowTime) {
+    headline = `Weinig-tijd modus (${userData.lowTimeToday.maxMinutes} min): alleen de kern vandaag (${todayTasks.length} ${todayTasks.length === 1 ? 'taak' : 'taken'}).`;
+    const parts = [];
+    if (gradeInsights.failingSubjects.length > 0) {
+      parts.push(`De AI heeft voorrang gegeven aan vakken onder een 5,5 (${gradeInsights.failingSubjects.map((s) => s.subjectName).join(', ')}).`);
+    }
+    if (deferredByLowTime > 0) {
+      parts.push(`${deferredByLowTime} minder urgente taken zijn slim naar morgen verplaatst.`);
+    }
+    advice = parts.join(' ') || 'Je planning is strak ingekort zodat je het meeste rendement haalt uit je korte tijd.';
   } else if (todayTasks.length === 0) {
-    headline = allOpenTasks.length === 0
-      ? 'Je planning voor vandaag is helemaal leeg — goed bezig!'
-      : 'Geen vrije studieblokken meer over vandaag.';
-    advice = allOpenTasks.length === 0
-      ? 'Geen openstaand huiswerk. Gebruik de Na-school check-in of Toetsweek Planner wanneer er iets nieuws komt.'
-      : 'Je openstaande taken zijn automatisch doorgeschoven naar het eerstvolgende vrije moment.';
+    headline = allOpenTasks.length === 0 ? 'Je planning voor vandaag is helemaal leeg — goed bezig!' : 'Geen vrije studieblokken meer over vandaag.';
+    advice = allOpenTasks.length === 0 ? 'Geen openstaand huiswerk.' : 'Openstaande taken zijn doorgeschoven naar het eerstvolgende vrije moment.';
   } else {
     const mustCount = highPrioToday.length;
     headline = mustCount > 0
@@ -530,14 +743,14 @@ function generateDailyBriefing(userData, todayTasks, todayEvents, allOpenTasks, 
       : `Rustige studiedag: ${todayTasks.length} ${todayTasks.length === 1 ? 'taak' : 'taken'} ingepland (${totalStudyMin} min totaal).`;
 
     const parts = [];
-    if (todayVacation) parts.push(`Lichte vakantiemodus actief (${todayVacation.name}, max ${todayVacation.maxMinutesPerDay} min/dag).`);
+    if (gradeInsights.failingSubjects.length > 0) {
+      const f = gradeInsights.failingSubjects[0];
+      parts.push(`Cijfer-alert: ${f.subjectName} staat op een ${f.average} — AI heeft dit vak automatisch op prioriteit Hoog gezet.`);
+    }
     if (sportEvents.length > 0) {
       parts.push(`Rekening gehouden met je sport: ${sportEvents.map((s) => `${s.title} (${s.startTime}–${s.endTime})`).join(', ')}.`);
     }
     parts.push(`Op basis van jouw concentratie (${userData.profile.concentrationMinutes} min) plant de AI ${totalBreaks} ${totalBreaks === 1 ? 'pauze' : 'pauzes'}.`);
-    if (todayTasks[0]) {
-      parts.push(`Start het beste met "${todayTasks[0].title}" om ${todayTasks[0].startTime}.`);
-    }
     advice = parts.join(' ');
   }
 
@@ -554,10 +767,6 @@ function generateDailyBriefing(userData, todayTasks, todayEvents, allOpenTasks, 
   };
 }
 
-/**
- * V2 Spaced-Repetition Toetsweek Generator:
- * Maakt automatisch slimme gespreide voorbereidingsblokken aan voor elke toets in een toetsweek.
- */
 export function generateExamWeekTasks(examWeek, subjects) {
   const created = [];
   const today = todayYMD();
@@ -568,7 +777,6 @@ export function generateExamWeekTasks(examWeek, subjects) {
     const examDate = exam.examDate || examWeek.startDate || addDaysYMD(today, 7);
     const diff = Number(exam.difficulty || subject?.defaultDifficulty || 4);
 
-    // Spaced repetition fasen: -5d, -3d, -2d, -1d voor de toetsdatum
     const phases = [
       { offset: -5, label: 'Overzicht & samenvatten', ratio: 0.25, prio: 'medium' },
       { offset: -3, label: 'Oefenopgaven maken', ratio: 0.30, prio: 'medium' },
@@ -596,28 +804,20 @@ export function generateExamWeekTasks(examWeek, subjects) {
       });
     }
   }
-
   return created;
 }
 
-/**
- * V2 Analytics: streak, weekoverzicht, focus-score & top-afleidingen.
- */
 export function computeAnalytics(userData) {
   const sessions = userData.sessions || [];
   const today = todayYMD();
-
-  // Streak berekenen (opeenvolgende dagen met >= 1 sessie)
   const sessionDates = new Set(sessions.map((s) => s.date));
   let streak = 0;
-  let cursor = today;
-  if (!sessionDates.has(cursor)) cursor = addDaysYMD(today, -1);
+  let cursor = sessionDates.has(today) ? today : addDaysYMD(today, -1);
   while (sessionDates.has(cursor)) {
     streak++;
     cursor = addDaysYMD(cursor, -1);
   }
 
-  // Laatste 7 dagen studietijd
   const last7Days = [];
   for (let i = 6; i >= 0; i--) {
     const d = addDaysYMD(today, -i);
@@ -625,18 +825,12 @@ export function computeAnalytics(userData) {
     last7Days.push({ date: d, label: d.slice(5), minutes: mins });
   }
 
-  // Focus score op basis van afleidingen per uur
   const totalStudyMin = sessions.reduce((s, x) => s + (x.actualMinutes || 0), 0);
   const totalDistractions = (userData.distractionLogs || []).length;
   const focusScore =
     totalStudyMin === 0
       ? 100
       : Math.max(40, Math.min(100, Math.round(100 - (totalDistractions / Math.max(1, totalStudyMin / 30)) * 12)));
-
-  // Top afleidingen
-  const topDistractions = [...(userData.distractions || [])]
-    .sort((a, b) => (b.hits || 0) - (a.hits || 0))
-    .slice(0, 5);
 
   return {
     streak,
@@ -645,7 +839,7 @@ export function computeAnalytics(userData) {
     focusScore,
     totalDistractions,
     last7Days,
-    topDistractions,
+    topDistractions: [...(userData.distractions || [])].sort((a, b) => (b.hits || 0) - (a.hits || 0)).slice(0, 5),
   };
 }
 
@@ -683,10 +877,6 @@ export function generateEndOfDaySummary(userData, dateYMD = todayYMD()) {
     }
   }
 
-  const recentLearnings = (userData.aiHistory?.learningLogs || [])
-    .filter((l) => l.date === dateYMD)
-    .flatMap((l) => l.messages);
-
   return {
     date: dateYMD,
     completedCount: completedToday.length,
@@ -706,13 +896,14 @@ export function generateEndOfDaySummary(userData, dateYMD = todayYMD()) {
     paceLabel,
     paceFeedback,
     concentrationMinutes: userData.profile.concentrationMinutes,
-    aiLearningUpdates: recentLearnings,
+    aiLearningUpdates: (userData.aiHistory?.learningLogs || []).filter((l) => l.date === dateYMD).flatMap((l) => l.messages),
   };
 }
 
 export function answerStudyChat(userData, message) {
   const text = String(message || '').trim();
   const lower = text.toLowerCase();
+  const gradeInsights = computeGradeInsights(userData);
 
   const matchedSubjects = (userData.subjects || []).filter((sub) => {
     const subLower = sub.name.toLowerCase();
@@ -733,15 +924,34 @@ export function answerStudyChat(userData, message) {
     for (const tok of tokens) if (haystack.includes(tok)) score += 4;
     return { resource: res, score };
   });
-
   const matchingResources = scoredResources.filter((x) => x.score > 0).sort((a, b) => b.score - a.score).map((x) => x.resource);
+
+  // Stress / overweldigd intent
+  if (/stress|druk|overweldig|te veel|paniek|weinig tijd/.test(lower) && matchedSubjects.length === 0) {
+    const sched = buildSchedule(userData);
+    return {
+      reply: `Rustig aan ${userData.profile.name || ''} — haal eerst even 3 keer diep adem (4 sec in, 7 sec vast, 8 sec uit).\n\n${sched.stress.reliefMessage}\n\n**Snelle tip bij weinig tijd:** zet op het tabblad **Vandaag** de knop **"Weinig tijd vandaag"** aan. Dan kiest de AI automatisch alleen de allerbelangrijkste taken (op basis van je cijfers) en schuift de rest zonder stress door naar morgen.`,
+      resources: sched.stress.helpfulResources,
+    };
+  }
+
+  // Cijfers intent
+  if (/cijfer|gemiddeld|onvoldoende|sta ik ervoor/.test(lower) && matchedSubjects.length === 0) {
+    if (gradeInsights.overallAverage === null) {
+      return { reply: 'Je hebt nog geen cijfers ingevuld. Ga naar het tabblad **Cijfers** om je cijfers met weging en reflecties in te voeren — dan past de AI je prioriteiten automatisch aan!', resources: [] };
+    }
+    const failingTxt = gradeInsights.failingSubjects.length > 0
+      ? `\n\n**Aandachtspunten (< 5,5):** ${gradeInsights.failingSubjects.map((s) => `${s.subjectName} (${s.average}${s.latestMistake ? ` — eerder fout: "${s.latestMistake}"` : ''})`).join('; ')}. De AI geeft deze vakken automatisch voorrang!`
+      : '\n\nJe staat voor alle vakken voldoende — super bezig!';
+    return { reply: `Je gewogen gemiddelde over al je vakken is momenteel een **${gradeInsights.overallAverage}**.${failingTxt}`, resources: [] };
+  }
 
   if (/afleid|concentrat|focus/.test(lower) && matchedSubjects.length === 0) {
     const top = [...(userData.distractions || [])].sort((a, b) => (b.hits || 0) - (a.hits || 0))[0];
     return {
       reply: `Jouw concentratieduur staat op **${userData.profile.concentrationMinutes} min**.${
         top ? `\n\nGrootste afleiding: **${top.name}** (${top.hits || 0}× gelogd).\n**Tegenmaatregel:** ${top.fix}.` : ''
-      }\n\nTip: zet tijdens je volgende Focus Timer het ingebouwde **Bruine Ruis** geluid aan.`,
+      }\n\nNa elke pauze in de Focus Timer herinnert PlanWerk je automatisch aan je afleidingen.`,
       resources: [],
     };
   }
@@ -755,49 +965,36 @@ export function answerStudyChat(userData, message) {
     return { reply: `${sched.dailyBriefing.headline}\n\n${listText}\n\n${sched.dailyBriefing.advice}`, resources: [] };
   }
 
-  if (/toetsweek|toets/.test(lower) && matchedSubjects.length === 0) {
-    const ew = userData.examWeeks?.[0];
-    if (ew) {
-      return {
-        reply: `Je hebt **${ew.name}** ingesteld (${ew.startDate} t/m ${ew.endDate}) met **${ew.exams?.length || 0}** toetsen. Ga naar **Toetsweek** om met 1 klik een gespreid leerplan te genereren!`,
-        resources: [],
-      };
-    }
-  }
-
   if (matchedSubjects.length > 0 || matchingResources.length > 0) {
-    const subjectNames = matchedSubjects.map((s) => s.name).join(', ');
     const primarySub = matchedSubjects[0];
-    const openSubTasks = primarySub
-      ? (userData.tasks || []).filter((t) => t.subjectId === primarySub.id && t.status !== 'completed')
-      : [];
+    const gInfo = primarySub ? gradeInsights.bySubject[primarySub.id] : null;
+    const gradeNote = gInfo?.average
+      ? `\n\n**Cijfer-context (${primarySub.name}):** je staat gemiddeld een **${gInfo.average}**.${
+          gInfo.latestMistake ? ` Eerder ging fout: *"${gInfo.latestMistake}"* — let daar vandaag extra op.` : gInfo.latestImprovement ? ` Je verbeterpunt: *"${gInfo.latestImprovement}"*.` : ''
+        }`
+      : '';
 
     if (matchingResources.length > 0) {
       const pdfs = matchingResources.filter((r) => r.type === 'pdf');
       const webs = matchingResources.filter((r) => r.type === 'website' || r.type === 'video');
-      const notes = matchingResources.filter((r) => r.type === 'note' || r.type === 'book');
       const bullets = [];
       if (pdfs.length) bullets.push(`**PDF's:** ${pdfs.map((p) => p.title).join(', ')}`);
       if (webs.length) bullets.push(`**Websites & video's:** ${webs.map((w) => w.title).join(', ')}`);
-      if (notes.length) bullets.push(`**Boeken & aantekeningen:** ${notes.map((n) => n.title).join(', ')}`);
-
-      const tip = `\n\n**Studietip:** Werk in een focusblok van ${Math.max(15, Math.round(userData.profile.concentrationMinutes * (primarySub?.defaultDifficulty >= 4 ? 0.85 : 1)))} min, bekijk eerst de uitleg hieronder en maak direct 2 oefenvragen.`;
-      const taskHint = openSubTasks.length > 0 ? `\n\nJe hebt nog **${openSubTasks.length}** openstaande taken voor ${primarySub.name} (o.a. "${openSubTasks[0].title}").` : '';
 
       return {
-        reply: `${subjectNames ? `Geen stress met **${subjectNames}**! Hier zijn jouw opgeslagen hulpmiddelen:` : 'Ik vond deze hulpmiddelen:'}\n\n${bullets.join('\n')}${tip}${taskHint}`,
+        reply: `${primarySub ? `Geen stress met **${primarySub.name}**! Hier zijn jouw opgeslagen hulpmiddelen:` : 'Ik vond deze hulpmiddelen:'}\n\n${bullets.join('\n')}${gradeNote}\n\n**Slimme aanpak:** Werk 1 blok van ${userData.profile.concentrationMinutes} min, bekijk eerst de uitleg en maak direct 2 oefenvragen.`,
         resources: matchingResources.slice(0, 6),
       };
     }
 
     return {
-      reply: `Je vraagt hulp bij **${subjectNames}**, maar je hebt voor dit vak nog geen PDF's of websites opgeslagen.\n\nVoeg ze toe bij **Hulpmiddelen** zodat ik ze hier direct kan aanbevelen!`,
+      reply: `Je vraagt hulp bij **${primarySub?.name}**, maar je hebt hier nog geen PDF's of websites voor opgeslagen.${gradeNote}\n\nVoeg ze toe bij **Hulpmiddelen** zodat ik ze hier direct kan aanbevelen!`,
       resources: [],
     };
   }
 
   return {
-    reply: `Hoi ${userData.profile.name || ''}! Vraag mij bijvoorbeeld:\n• *"Ik snap Natuurkunde niet"*\n• *"Wat moet ik vandaag sowieso doen?"*\n• *"Hoe voorkom ik mijn grootste afleiding?"*\n• *"Hoe staat mijn toetsweek ervoor?"*`,
+    reply: `Hoi ${userData.profile.name || ''}! Vraag mij bijvoorbeeld:\n• *"Ik snap Natuurkunde niet"*\n• *"Hoe sta ik ervoor met mijn cijfers?"*\n• *"Ik heb stress / weinig tijd vandaag"*\n• *"Hoe voorkom ik mijn grootste afleiding?"*`,
     resources: [],
   };
 }
