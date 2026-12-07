@@ -1,0 +1,60 @@
+const TOKEN_KEY = 'planwerk_auth_token';
+
+export function getStoredToken() {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setStoredToken(token) {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request(path, options = {}) {
+  const token = getStoredToken();
+  const headers = { ...(options.headers || {}) };
+  if (!(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) {
+      setStoredToken(null);
+    }
+    throw new Error(data.error || 'Er ging iets mis.');
+  }
+  return data;
+}
+
+export const api = {
+  register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  getState: () => request('/api/state'),
+  completeOnboarding: (payload) => request('/api/onboarding', { method: 'POST', body: JSON.stringify(payload) }),
+  updateProfile: (payload) => request('/api/profile', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  addSubject: (payload) => request('/api/subjects', { method: 'POST', body: JSON.stringify(payload) }),
+  updateSubject: (id, payload) => request(`/api/subjects/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteSubject: (id) => request(`/api/subjects/${id}`, { method: 'DELETE' }),
+
+  addTask: (payload) => request('/api/tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  bulkAddTasks: (payload) => request('/api/tasks/bulk', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTask: (id, payload) => request(`/api/tasks/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteTask: (id) => request(`/api/tasks/${id}`, { method: 'DELETE' }),
+  completeSession: (id, payload) =>
+    request(`/api/tasks/${id}/complete-session`, { method: 'POST', body: JSON.stringify(payload) }),
+
+  addResource: (payload) => request('/api/resources', { method: 'POST', body: JSON.stringify(payload) }),
+  uploadResourcePdf: (formData) => request('/api/resources/upload', { method: 'POST', body: formData }),
+  deleteResource: (id) => request(`/api/resources/${id}`, { method: 'DELETE' }),
+
+  syncGoogleIcs: (payload) => request('/api/calendar/sync-ics', { method: 'POST', body: JSON.stringify(payload) }),
+  addCalendarEvent: (payload) => request('/api/calendar/events', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCalendarEvent: (id) => request(`/api/calendar/events/${id}`, { method: 'DELETE' }),
+
+  sendChat: (message) => request('/api/chat', { method: 'POST', body: JSON.stringify({ message }) }),
+};

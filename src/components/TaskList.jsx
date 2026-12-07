@@ -1,0 +1,299 @@
+import { useState } from 'react';
+import { Check, Coffee, Play, Plus, Trash2 } from 'lucide-react';
+import { api } from '../api';
+import PriorityBadge from './PriorityBadge';
+
+function defaultTomorrow() {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+export default function TaskList({ state, onStateChange, onStartTask }) {
+  const { subjects, tasks } = state;
+  const [filterStatus, setFilterStatus] = useState('todo');
+  const [filterPrio, setFilterPrio] = useState('all');
+
+  const [subjectId, setSubjectId] = useState(subjects[0]?.id || '');
+  const [title, setTitle] = useState('');
+  const [priority, setPriority] = useState('high');
+  const [size, setSize] = useState('medium');
+  const [difficulty, setDifficulty] = useState(3);
+  const [manualMinutes, setManualMinutes] = useState('');
+  const [deadline, setDeadline] = useState(defaultTomorrow());
+  const [saving, setSaving] = useState(false);
+
+  function handleSubjectSelect(newId) {
+    setSubjectId(newId);
+    const sub = subjects.find((s) => s.id === newId);
+    if (sub) {
+      setDifficulty(sub.defaultDifficulty || 3);
+      setSize(sub.defaultSize || 'medium');
+    }
+  }
+
+  async function handleAdd(e) {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setSaving(true);
+    try {
+      const next = await api.addTask({
+        subjectId: subjectId || subjects[0]?.id,
+        title: title.trim(),
+        priority,
+        size,
+        difficulty: Number(difficulty),
+        manualMinutes: manualMinutes ? Number(manualMinutes) : null,
+        deadline,
+      });
+      onStateChange(next);
+      setTitle('');
+      setManualMinutes('');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleComplete(task) {
+    const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
+    const next = await api.updateTask(task.id, { status: nextStatus });
+    onStateChange(next);
+  }
+
+  async function removeTask(id) {
+    const next = await api.deleteTask(id);
+    onStateChange(next);
+  }
+
+  const filtered = tasks.filter((t) => {
+    if (filterStatus === 'todo' && t.status === 'completed') return false;
+    if (filterStatus === 'completed' && t.status !== 'completed') return false;
+    if (filterPrio !== 'all' && t.priority !== filterPrio) return false;
+    return true;
+  });
+
+  return (
+    <div className="stack">
+      <div className="page-header">
+        <div>
+          <h1>Schoolwerk</h1>
+          <p className="page-subtitle">
+            Voeg opdrachten toe met prioriteit, grootte en moeilijkheid — het AI-model berekent automatisch tijd, pauzes en planning.
+          </p>
+        </div>
+      </div>
+
+      {/* Nieuw schoolwerk formulier */}
+      <form onSubmit={handleAdd} className="card stack-sm">
+        <div style={{ fontWeight: 600, fontSize: 14 }}>Nieuwe taak toevoegen</div>
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor="task-title">Opdracht / Toets</label>
+            <input
+              id="task-title"
+              className="input"
+              placeholder="Bijv. Hoofdstuk 4 paragraaf 2 sommen 1 t/m 12"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="task-subject">Vak</label>
+            <select
+              id="task-subject"
+              className="select"
+              value={subjectId || subjects[0]?.id || ''}
+              onChange={(e) => handleSubjectSelect(e.target.value)}
+            >
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
+          <div className="field">
+            <label htmlFor="task-priority">Prioriteit</label>
+            <select
+              id="task-priority"
+              className="select"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+            >
+              <option value="high">Hoog</option>
+              <option value="medium">Midden</option>
+              <option value="low">Laag</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="task-size">Grootte</label>
+            <select
+              id="task-size"
+              className="select"
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+            >
+              <option value="small">Klein</option>
+              <option value="medium">Normaal</option>
+              <option value="large">Groot</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="task-diff">Moeilijkheid</label>
+            <select
+              id="task-diff"
+              className="select"
+              value={difficulty}
+              onChange={(e) => setDifficulty(Number(e.target.value))}
+            >
+              <option value={1}>1 — Heel makkelijk</option>
+              <option value={2}>2 — Makkelijk</option>
+              <option value={3}>3 — Gemiddeld</option>
+              <option value={4}>4 — Moeilijk</option>
+              <option value={5}>5 — Heel moeilijk</option>
+            </select>
+          </div>
+
+          <div className="field">
+            <label htmlFor="task-deadline">Deadline</label>
+            <input
+              id="task-deadline"
+              type="date"
+              className="input"
+              value={deadline}
+              onChange={(e) => setDeadline(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="task-minutes">Eigen tijd (optioneel)</label>
+            <input
+              id="task-minutes"
+              type="number"
+              min={5}
+              max={300}
+              className="input"
+              placeholder="AI schat in"
+              value={manualMinutes}
+              onChange={(e) => setManualMinutes(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+          <button id="task-add-btn" type="submit" className="btn btn-primary" disabled={saving}>
+            <Plus size={15} /> {saving ? 'Inplannen...' : 'Toevoegen & AI laten plannen'}
+          </button>
+        </div>
+      </form>
+
+      {/* Filters */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${filterStatus === 'todo' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setFilterStatus('todo')}
+          >
+            Openstaand ({tasks.filter((t) => t.status !== 'completed').length})
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${filterStatus === 'completed' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setFilterStatus('completed')}
+          >
+            Afgerond ({tasks.filter((t) => t.status === 'completed').length})
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {['all', 'high', 'medium', 'low'].map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={`chip-btn ${filterPrio === p ? 'active' : ''}`}
+              style={
+                filterPrio === p
+                  ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' }
+                  : undefined
+              }
+              onClick={() => setFilterPrio(p)}
+            >
+              {p === 'all' ? 'Alle prioriteiten' : p === 'high' ? 'Hoog' : p === 'medium' ? 'Midden' : 'Laag'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Lijst */}
+      <div className="stack-sm">
+        {filtered.length === 0 ? (
+          <div className="card" style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 32 }}>
+            Geen taken in deze weergave.
+          </div>
+        ) : (
+          filtered.map((task) => (
+            <div key={task.id} className={`task-row ${task.status === 'completed' ? 'completed' : ''}`}>
+              <div className="task-left">
+                <button
+                  type="button"
+                  className={`task-check ${task.status === 'completed' ? 'checked' : ''}`}
+                  onClick={() => toggleComplete(task)}
+                  title="Markeer als afgerond"
+                >
+                  {task.status === 'completed' && <Check size={13} />}
+                </button>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="task-title">{task.title}</span>
+                    <span className="tag">{task.subjectName}</span>
+                    <PriorityBadge priority={task.priority} />
+                  </div>
+                  <div className="task-meta">
+                    <span>AI-schatting: {task.prediction?.studyMinutes || 30} min</span>
+                    <span>•</span>
+                    <span>
+                      <Coffee size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
+                      {task.prediction?.breakCount || 0} pauzes
+                    </span>
+                    <span>•</span>
+                    <span>Moeilijkheid {task.difficulty}/5</span>
+                    <span>•</span>
+                    <span>Deadline: {task.deadline}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="task-actions">
+                {task.status !== 'completed' && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => onStartTask(task)}
+                  >
+                    <Play size={13} /> Start
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  onClick={() => removeTask(task.id)}
+                  title="Verwijder taak"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
