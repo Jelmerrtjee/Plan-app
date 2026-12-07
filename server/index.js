@@ -11,7 +11,9 @@ import { hashPassword, verifyPassword, createToken, authMiddleware } from './aut
 import { parseIcsEvents } from './icsParser.js';
 import {
   buildSchedule,
+  calculateNeededGrade,
   computeAnalytics,
+  daysBetween,
   generateEndOfDaySummary,
   generateExamWeekTasks,
   learnFromCompletedSession,
@@ -42,6 +44,21 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 } });
 
+function enrichExamOrTest(item, userData) {
+  const today = todayYMD();
+  // Op de dag van de toets zelf kan je NIET meer leren -> leerdagen = dagen tot toetsdatum - 1 (of 0 als toets vandaag/geweest is)
+  const rawDays = item.examDate ? daysBetween(today, item.examDate) : 0;
+  const studyDaysLeft = Math.max(0, rawDays);
+  const neededForPass = calculateNeededGrade(userData, item.subjectId, 5.5, item.weight || 2);
+  return {
+    ...item,
+    studyItems: Array.isArray(item.studyItems) ? item.studyItems : [],
+    daysUntilExam: rawDays,
+    studyDaysLeft, // bijv. toets over 4 dagen -> 4 dagen incl. vandaag t/m dag ervoor, toets vandaag (0) -> 0 leerdagen!
+    neededForPass,
+  };
+}
+
 function buildFullState(userId, userAccount) {
   const userData = getUserData(userId);
   const schedule = buildSchedule(userData);
@@ -67,7 +84,11 @@ function buildFullState(userId, userAccount) {
     resources: userData.resources,
     calendar: userData.calendar,
     schoolTimetable: userData.schoolTimetable,
-    examWeeks: userData.examWeeks,
+    examWeeks: (userData.examWeeks || []).map((w) => ({
+      ...w,
+      exams: (w.exams || []).map((ex) => enrichExamOrTest(ex, userData)),
+    })),
+    tests: (userData.tests || []).map((t) => enrichExamOrTest(t, userData)),
     vacations: userData.vacations,
     distractions: userData.distractions,
     distractionLogs: userData.distractionLogs.slice(-60),
@@ -351,7 +372,7 @@ app.put('/api/tasks/:id', authMiddleware, (req, res) => {
     if (task) {
       const allowed = [
         'subjectId', 'title', 'priority', 'size', 'difficulty', 'manualMinutes',
-        'preferredStartTime', 'scheduledDate', 'deadline', 'notes', 'status',
+        'preferredStartTime', 'scheduledDate', 'deadline', 'notes', 'status', 'skipReason',
       ];
       for (const k of allowed) if (req.body[k] !== undefined) task[k] = req.body[k];
       const sub = data.subjects.find((s) => s.id === task.subjectId);
@@ -781,6 +802,121 @@ app.delete('/api/flashcards/:id', authMiddleware, (req, res) => {
   const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.flashcards = data.flashcards.filter((c) => c.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+// ==================== V5: LOSSE TOETSEN & LEERMIDDELEN MET HERHALINGEN ====================
+
+app.post('/api/tests', authMiddleware, (req, res) => {
+  const { subjectId, title, examDate, weight = 2, difficulty = 4 } = req.body || {};
+  if (!title || !examDate) return res.status(400).json({ error: 'Vul een toetsnaam en datum in.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const sub = data.subjects.find((s) => s.id === subjectId) || data.subjects[0];
+    data.tests.unshift({
+      id: `tst-${crypto.randomBytes(4).toString('hex')}`,
+      subjectId: sub?.id || '',
+      subjectName: sub?.name || 'Vak',
+      title: String(title).trim(),
+      examDate,
+      weight: Number(weight || 2),
+      difficulty: Math.max(1, Math.min(5, Number(difficulty || sub?.defaultDifficulty || 4))),
+      studyItems: [],
+      createdAt: new Date().toISOString(),
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/tests/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.tests = data.tests.filter((t) => t.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/tests/:id/items', authMiddleware, (req, res) => {
+  const { title, minutes = 15, repetitions = 2 } = req.body || {};
+  if (!title) return res.status(400).json({ error: 'Vul een naam in (bijv. Woordenlijst 1).' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const t = data.tests.find((x) => x.id === req.params.id);
+    if (t) {
+      if (!Array.isArray(t.studyItems)) t.studyItems = [];
+      t.studyItems.push({
+        id: `si-${crypto.randomBytes(4).toString('hex')}`,
+        title: String(title).trim(),
+        minutes: Math.max(5, Number(minutes || 15)),
+        repetitions: Math.max(1, Number(repetitions || 1)),
+        completedReps: 0,
+      });
+    }
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.post('/api/tests/:id/items/:itemId/toggle', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const t = data.tests.find((x) => x.id === req.params.id);
+    const it = t?.studyItems?.find((i) => i.id === req.params.itemId);
+    if (it) {
+      it.completedReps = it.completedReps >= it.repetitions ? 0 : it.completedReps + 1;
+    }
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.delete('/api/tests/:id/items/:itemId', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const t = data.tests.find((x) => x.id === req.params.id);
+    if (t && Array.isArray(t.studyItems)) {
+      t.studyItems = t.studyItems.filter((i) => i.id !== req.params.itemId);
+    }
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/exam-weeks/:weekId/exams/:examId/items', authMiddleware, (req, res) => {
+  const { title, minutes = 15, repetitions = 2 } = req.body || {};
+  if (!title) return res.status(400).json({ error: 'Vul een naam in (bijv. Woordenlijst 1).' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const ew = data.examWeeks.find((w) => w.id === req.params.weekId);
+    const ex = ew?.exams?.find((e) => e.id === req.params.examId);
+    if (ex) {
+      if (!Array.isArray(ex.studyItems)) ex.studyItems = [];
+      ex.studyItems.push({
+        id: `si-${crypto.randomBytes(4).toString('hex')}`,
+        title: String(title).trim(),
+        minutes: Math.max(5, Number(minutes || 15)),
+        repetitions: Math.max(1, Number(repetitions || 1)),
+        completedReps: 0,
+      });
+    }
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.post('/api/exam-weeks/:weekId/exams/:examId/items/:itemId/toggle', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const ew = data.examWeeks.find((w) => w.id === req.params.weekId);
+    const ex = ew?.exams?.find((e) => e.id === req.params.examId);
+    const it = ex?.studyItems?.find((i) => i.id === req.params.itemId);
+    if (it) {
+      it.completedReps = it.completedReps >= it.repetitions ? 0 : it.completedReps + 1;
+    }
     return data;
   });
   res.json(buildFullState(user.id, user));

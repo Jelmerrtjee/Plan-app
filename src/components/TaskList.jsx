@@ -70,9 +70,18 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
     onStateChange(await api.splitTask(id));
   }
 
+  async function skipTask(id, skipReason) {
+    onStateChange(await api.updateTask(id, { status: 'skipped', skipReason }));
+  }
+
+  async function restoreTask(id) {
+    onStateChange(await api.updateTask(id, { status: 'todo', skipReason: null }));
+  }
+
   const filtered = tasks.filter((t) => {
-    if (filterStatus === 'todo' && t.status === 'completed') return false;
+    if (filterStatus === 'todo' && (t.status === 'completed' || t.status === 'skipped')) return false;
     if (filterStatus === 'completed' && t.status !== 'completed') return false;
+    if (filterStatus === 'skipped' && t.status !== 'skipped') return false;
     if (filterPrio !== 'all' && t.priority !== filterPrio) return false;
     return true;
   });
@@ -83,7 +92,7 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
         <div>
           <h1>Schoolwerk</h1>
           <p className="page-subtitle">
-            Geef opdrachten in met prioriteit, eigen tijd of vast tijdslot — of laat de AI automatisch het slimste moment kiezen.
+            Al het huiswerk wordt automatisch <strong>1 dag van tevoren</strong> af gepland. Wil of hoef je iets niet te maken? Markeer het dan zodat je het nooit vergeet.
           </p>
         </div>
       </div>
@@ -148,7 +157,7 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
           </div>
 
           <div className="field">
-            <label htmlFor="task-deadline">Deadline</label>
+            <label htmlFor="task-deadline">Inleverdatum (AI plant 1 dag eerder)</label>
             <input id="task-deadline" type="date" className="input" value={deadline} onChange={(e) => setDeadline(e.target.value)} required />
           </div>
 
@@ -186,12 +195,15 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
       </form>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" className={`btn btn-sm ${filterStatus === 'todo' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setFilterStatus('todo')}>
-            Openstaand ({tasks.filter((t) => t.status !== 'completed').length})
+            Openstaand ({tasks.filter((t) => t.status !== 'completed' && t.status !== 'skipped').length})
           </button>
           <button type="button" className={`btn btn-sm ${filterStatus === 'completed' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setFilterStatus('completed')}>
             Afgerond ({tasks.filter((t) => t.status === 'completed').length})
+          </button>
+          <button type="button" className={`btn btn-sm ${filterStatus === 'skipped' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setFilterStatus('skipped')}>
+            Niet maken ({tasks.filter((t) => t.status === 'skipped').length})
           </button>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -226,10 +238,13 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
                     <span className="task-title">{task.title}</span>
                     <span className="tag">{task.subjectName}</span>
                     <PriorityBadge priority={task.priority} />
-                    {task.preferredStartTime && (
+                    {task.status === 'skipped' && (
                       <span className="tag">
-                        <Pin size={10} /> {task.preferredStartTime}
+                        {task.skipReason === 'not_needed' ? 'Hoef ik niet te maken' : 'Wil ik niet maken'}
                       </span>
+                    )}
+                    {task.preferredStartTime && (
+                      <span className="tag"><Pin size={10} /> {task.preferredStartTime}</span>
                     )}
                   </div>
                   <div className="task-meta">
@@ -237,28 +252,43 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
                     <span>•</span>
                     <span><Coffee size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />{task.prediction?.breakCount || 0} pauzes</span>
                     <span>•</span>
-                    <span>Moeilijkheid {task.difficulty}/5</span>
-                    <span>•</span>
-                    <span>Deadline: {task.deadline}</span>
+                    <span>Inleveren: {task.deadline} (1 dag eerder af)</span>
                   </div>
                 </div>
               </div>
-              <div className="task-actions">
-                {task.status !== 'completed' && (task.prediction?.studyMinutes || 0) >= 40 && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => handleSplitTask(task.id)}
-                    title="Laat de AI deze grote taak opsplitsen in 3 behapbare blokken"
-                  >
-                    AI Splits
+              <div className="task-actions" style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                {task.status === 'skipped' ? (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => restoreTask(task.id)}>
+                    Toch wel maken
                   </button>
-                )}
-                {task.status !== 'completed' && (
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => onStartTask(task)}>
-                    <Play size={13} /> Start
-                  </button>
-                )}
+                ) : task.status !== 'completed' ? (
+                  <>
+                    {(task.prediction?.studyMinutes || 0) >= 40 && (
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleSplitTask(task.id)}>
+                        AI Splits
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => skipTask(task.id, 'not_needed')}
+                      title="Markeer als: hoef ik niet te maken"
+                    >
+                      Hoef niet
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => skipTask(task.id, 'dont_want')}
+                      title="Markeer als: wil ik niet maken (blijft bewaard zodat je het niet vergeet)"
+                    >
+                      Wil niet
+                    </button>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onStartTask(task)}>
+                      <Play size={13} /> Start
+                    </button>
+                  </>
+                ) : null}
                 <button type="button" className="btn btn-ghost btn-icon" onClick={() => removeTask(task.id)}>
                   <Trash2 size={15} />
                 </button>

@@ -105,8 +105,9 @@ export function createDefaultUserData(name) {
     },
     // V2: Schoolrooster (lessen per weekdag 1..5)
     schoolTimetable: [],
-    // V2: Toetsweek planners
+    // V2/V5: Toetsweek planners & Losse toetsen (normale week) met leermiddelen/herhalingen
     examWeeks: [],
+    tests: [],
     // V2: Vakanties & vrije dagen
     vacations: [],
     // V2: Afleidingspunten & focus-logs
@@ -141,6 +142,7 @@ function hydrateV2Defaults(data) {
   if (!data.profile.chronotype) data.profile.chronotype = 'afternoon';
   if (!Array.isArray(data.schoolTimetable)) data.schoolTimetable = [];
   if (!Array.isArray(data.examWeeks)) data.examWeeks = [];
+  if (!Array.isArray(data.tests)) data.tests = [];
   if (!Array.isArray(data.vacations)) data.vacations = [];
   if (!Array.isArray(data.distractions)) data.distractions = structuredClone(DEFAULT_DISTRACTIONS);
   if (!Array.isArray(data.distractionLogs)) data.distractionLogs = [];

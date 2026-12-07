@@ -531,13 +531,16 @@ function buildLowTimeTips(todayTasks, deferredCount, gradeInsights, maxMinutes) 
 export function buildSchedule(userData, referenceDate = todayYMD()) {
   const subjectsById = Object.fromEntries((userData.subjects || []).map((s) => [s.id, s]));
   const gradeInsights = computeGradeInsights(userData);
-  const openTasks = (userData.tasks || []).filter((t) => t.status !== 'completed');
+  // Sluit zowel 'completed' als 'skipped' ("Niet maken") taken uit van de actieve planning
+  const openTasks = (userData.tasks || []).filter((t) => t.status !== 'completed' && t.status !== 'skipped');
 
   const enriched = openTasks.map((task) => {
     const subject = subjectsById[task.subjectId];
     const gInfo = gradeInsights.bySubject[task.subjectId];
     const pred = predictTaskDuration(task, subject, userData.profile, gInfo);
-    const daysLeft = task.deadline ? daysBetween(referenceDate, task.deadline) : 3;
+    // V5: Huiswerk moet ALTIJD 1 dag van tevoren af zijn -> effectieve doeldatum = deadline - 1 dag!
+    const targetFinishDate = task.deadline ? addDaysYMD(task.deadline, -1) : referenceDate;
+    const daysLeft = daysBetween(referenceDate, targetFinishDate);
 
     // V3: AI verhoogt effectieve prioriteit automatisch als vak < 5.5 staat!
     let effectivePriority = task.priority;
@@ -552,9 +555,9 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
       gradeBoostReason = `AI-prioriteit naar Midden (${gInfo.subjectName} gemiddeld ${gInfo.average})`;
     }
 
-    const urgencyScore = daysLeft <= 0 ? 10 : daysLeft === 1 ? 6 : daysLeft === 2 ? 3.5 : Math.max(0.5, 4 / daysLeft);
+    const urgencyScore = daysLeft <= 0 ? 12 : daysLeft === 1 ? 7 : daysLeft === 2 ? 4 : Math.max(0.5, 4 / daysLeft);
     const prioWeight = PRIORITY_WEIGHT[effectivePriority] || 1.8;
-    const examBoost = task.examWeekId ? 2.5 : 0;
+    const examBoost = task.examWeekId || task.testId ? 2.8 : 0;
     const gradeBoost = (gInfo?.priorityBoost || 0) * 2.2;
     const score = urgencyScore * prioWeight + gradeBoost + examBoost + (Number(task.difficulty || 3) - 2) * 0.25;
 
@@ -564,6 +567,7 @@ export function buildSchedule(userData, referenceDate = todayYMD()) {
       effectivePriority,
       gradeBoostReason,
       subjectAverage: gInfo?.average ?? null,
+      targetFinishDate,
       prediction: pred,
       daysLeft,
       aiScore: Number(score.toFixed(2)),

@@ -678,12 +678,83 @@ a { color: var(--ink); }
 .day-pill { padding: 5px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 500; cursor: pointer; }
 .day-pill.selected { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
+/* ==================== V5: DROPDOWN SIDEBAR & CONTEXT BAR ==================== */
+
+.nav-group-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  margin-top: 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.nav-group-btn:hover { background: var(--surface-subtle); color: var(--ink); }
+
+.context-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.context-links { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ==================== V5: FULLSCREEN FOCUS STUDIO ==================== */
+
+.focus-studio-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  animation: fadeIn 160ms ease;
+}
+.focus-studio-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 28px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+.focus-studio-grid {
+  max-width: 1120px;
+  width: 100%;
+  margin: 28px auto;
+  padding: 0 24px 48px;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+.focus-studio-main { padding: 32px; }
+
 .mobile-header, .mobile-bottom-nav { display: none; }
 
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 
 @media (max-width: 960px) {
+  .focus-studio-grid { grid-template-columns: 1fr; padding: 0 14px 36px; }
+  .focus-studio-header { padding: 12px 16px; }
   .app-shell { grid-template-columns: 1fr; }
   .sidebar { display: none; }
   .mobile-header {

@@ -83,6 +83,20 @@ export const api = {
     request(`/api/flashcards/${id}/review`, { method: 'POST', body: JSON.stringify({ rating }) }),
   deleteFlashcard: (id) => request(`/api/flashcards/${id}`, { method: 'DELETE' }),
 
+  // V5: Losse toetsen & leermiddelen met herhalingen
+  addTest: (payload) => request('/api/tests', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteTest: (id) => request(`/api/tests/${id}`, { method: 'DELETE' }),
+  addTestStudyItem: (testId, payload) =>
+    request(`/api/tests/${testId}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  toggleTestStudyItem: (testId, itemId) =>
+    request(`/api/tests/${testId}/items/${itemId}/toggle`, { method: 'POST' }),
+  deleteTestStudyItem: (testId, itemId) =>
+    request(`/api/tests/${testId}/items/${itemId}`, { method: 'DELETE' }),
+  addExamStudyItem: (weekId, examId, payload) =>
+    request(`/api/exam-weeks/${weekId}/exams/${examId}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  toggleExamStudyItem: (weekId, examId, itemId) =>
+    request(`/api/exam-weeks/${weekId}/exams/${examId}/items/${itemId}/toggle`, { method: 'POST' }),
+
   // Resources & Calendar & Chat
   addResource: (payload) => request('/api/resources', { method: 'POST', body: JSON.stringify(payload) }),
   uploadResourcePdf: (formData) => request('/api/resources/upload', { method: 'POST', body: formData }),
