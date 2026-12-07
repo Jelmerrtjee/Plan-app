@@ -317,8 +317,11 @@ app.delete('/api/subjects/:id', authMiddleware, (req, res) => {
 
 function createTaskObject(input, subjects) {
   const subject = subjects.find((s) => s.id === input.subjectId) || subjects[0];
+  const validCategories = ['maakwerk', 'leerwerk', 'presentatie', 'verslag', 'project'];
+  const category = validCategories.includes(input.category) ? input.category : 'maakwerk';
   return {
     id: `tsk-${crypto.randomBytes(5).toString('hex')}`,
+    category,
     subjectId: subject?.id || input.subjectId || '',
     subjectName: subject?.name || input.subjectName || 'Algemeen',
     title: String(input.title || 'Huiswerk').trim(),
@@ -332,7 +335,13 @@ function createTaskObject(input, subjects) {
     examId: input.examId || null,
     deadline: input.deadline || todayYMD(),
     notes: String(input.notes || '').trim(),
+    checklist: Array.isArray(input.checklist) ? input.checklist : [],
+    targetWords: input.targetWords ? Number(input.targetWords) : null,
+    currentWords: input.currentWords ? Number(input.currentWords) : 0,
+    speechMinutes: input.speechMinutes ? Number(input.speechMinutes) : null,
+    teammates: String(input.teammates || '').trim(),
     status: 'todo',
+    skipReason: null,
     actualMinutes: 0,
     estimatedMinutes: 0,
     createdAt: new Date().toISOString(),
@@ -371,8 +380,9 @@ app.put('/api/tasks/:id', authMiddleware, (req, res) => {
     const task = data.tasks.find((t) => t.id === req.params.id);
     if (task) {
       const allowed = [
-        'subjectId', 'title', 'priority', 'size', 'difficulty', 'manualMinutes',
+        'category', 'subjectId', 'title', 'priority', 'size', 'difficulty', 'manualMinutes',
         'preferredStartTime', 'scheduledDate', 'deadline', 'notes', 'status', 'skipReason',
+        'checklist', 'targetWords', 'currentWords', 'speechMinutes', 'teammates',
       ];
       for (const k of allowed) if (req.body[k] !== undefined) task[k] = req.body[k];
       const sub = data.subjects.find((s) => s.id === task.subjectId);

@@ -3,28 +3,34 @@ import {
   ArrowUpRight,
   Award,
   BookOpen,
+  BookText,
   Brain,
   Calendar,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   FileCheck2,
+  FilePenLine,
   FolderOpen,
   GraduationCap,
   LayoutDashboard,
   LogOut,
   MessageSquare,
   Moon,
+  PenTool,
+  Presentation,
   Search,
   ShieldAlert,
   Sun,
   Table,
+  Users,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import AuthScreen from './components/AuthScreen';
 import OnboardingWizard from './components/OnboardingWizard';
 import DailyBriefing from './components/DailyBriefing';
 import TaskList from './components/TaskList';
+import CategoryWorkView from './components/CategoryWorkView';
 import TestsManager from './components/TestsManager';
 import GradesManager from './components/GradesManager';
 import ExamWeekPlanner from './components/ExamWeekPlanner';
@@ -46,8 +52,19 @@ const NAV_GROUPS = [
     label: 'Dagelijks',
     items: [
       { id: 'today', label: 'Vandaag', icon: LayoutDashboard },
-      { id: 'tasks', label: 'Schoolwerk', icon: CheckSquare },
+      { id: 'tasks', label: 'Alle Schoolwerk', icon: CheckSquare },
       { id: 'timetable', label: 'Schoolrooster', icon: Table },
+    ],
+  },
+  {
+    id: 'work',
+    label: 'Werk & Opdrachten',
+    items: [
+      { id: 'maakwerk', label: 'Maakwerk', icon: PenTool },
+      { id: 'leerwerk', label: 'Leerwerk', icon: BookText },
+      { id: 'presentatie', label: 'Presentaties', icon: Presentation },
+      { id: 'verslag', label: 'Verslagen & PO’s', icon: FilePenLine },
+      { id: 'project', label: 'Projecten', icon: Users },
     ],
   },
   {
@@ -81,15 +98,20 @@ const NAV_GROUPS = [
 
 const ALL_NAV = NAV_GROUPS.flatMap((g) => g.items);
 
-// V5: De 2 meest logische vervolg-pagina's bovenaan elk scherm
+// Slimme context-topbar: de 2 meest logische vervolg-pagina's
 const CONTEXT_SHORTCUTS = {
-  today: ['tasks', 'tests'],
+  today: ['maakwerk', 'tests'],
   tasks: ['today', 'tests'],
-  timetable: ['today', 'tasks'],
+  timetable: ['today', 'maakwerk'],
+  maakwerk: ['leerwerk', 'today'],
+  leerwerk: ['maakwerk', 'quiz'],
+  presentatie: ['verslag', 'today'],
+  verslag: ['presentatie', 'project'],
+  project: ['verslag', 'today'],
   tests: ['exams', 'grades'],
   exams: ['tests', 'today'],
   grades: ['tests', 'chat'],
-  quiz: ['tests', 'today'],
+  quiz: ['leerwerk', 'tests'],
   focus: ['today', 'quiz'],
   chat: ['resources', 'today'],
   subjects: ['grades', 'tasks'],
@@ -112,7 +134,7 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState('today');
   const [theme, setTheme] = useState(() => localStorage.getItem('planwerk_theme') || 'light');
-  const [openGroups, setOpenGroups] = useState({ daily: true, exams: true, coach: true, settings: false });
+  const [openGroups, setOpenGroups] = useState({ daily: true, work: true, exams: true, coach: false, settings: false });
 
   const [activeTimerTask, setActiveTimerTask] = useState(null);
   const [showAfterSchool, setShowAfterSchool] = useState(false);
@@ -336,6 +358,15 @@ export default function App() {
           )}
           {activeTab === 'tasks' && (
             <TaskList state={state} onStateChange={setState} onStartTask={(task) => setActiveTimerTask(task)} />
+          )}
+          {['maakwerk', 'leerwerk', 'presentatie', 'verslag', 'project'].includes(activeTab) && (
+            <CategoryWorkView
+              category={activeTab}
+              state={state}
+              onStateChange={setState}
+              onStartTask={(task) => setActiveTimerTask(task)}
+              onToast={showToast}
+            />
           )}
           {activeTab === 'tests' && (
             <TestsManager
