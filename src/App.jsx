@@ -4,15 +4,24 @@ import {
   Calendar,
   CheckSquare,
   FolderOpen,
+  GraduationCap,
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  Moon,
+  Search,
+  ShieldAlert,
+  Sun,
+  Table,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
 import AuthScreen from './components/AuthScreen';
 import OnboardingWizard from './components/OnboardingWizard';
 import DailyBriefing from './components/DailyBriefing';
 import TaskList from './components/TaskList';
+import ExamWeekPlanner from './components/ExamWeekPlanner';
+import SchoolSchedule from './components/SchoolSchedule';
+import DistractionsFocus from './components/DistractionsFocus';
 import StudyChat from './components/StudyChat';
 import SubjectsManager from './components/SubjectsManager';
 import ResourcesManager from './components/ResourcesManager';
@@ -20,15 +29,24 @@ import CalendarSports from './components/CalendarSports';
 import FocusTimerModal from './components/FocusTimerModal';
 import AfterSchoolModal from './components/AfterSchoolModal';
 import EndOfDayModal from './components/EndOfDayModal';
+import CommandPalette from './components/CommandPalette';
 
-const NAV_ITEMS = [
+const NAV_PLANNING = [
   { id: 'today', label: 'Vandaag', icon: LayoutDashboard },
   { id: 'tasks', label: 'Schoolwerk', icon: CheckSquare },
-  { id: 'chat', label: 'Studiehulp', icon: MessageSquare },
+  { id: 'exams', label: 'Toetsweek', icon: GraduationCap },
+  { id: 'timetable', label: 'Schoolrooster', icon: Table },
+  { id: 'focus', label: 'Focus & Inzichten', icon: ShieldAlert },
+];
+
+const NAV_TOOLS = [
+  { id: 'chat', label: 'Studiehulp Chat', icon: MessageSquare },
   { id: 'subjects', label: 'Vakken', icon: BookOpen },
   { id: 'resources', label: 'Hulpmiddelen', icon: FolderOpen },
-  { id: 'calendar', label: 'Sport & Agenda', icon: Calendar },
+  { id: 'calendar', label: 'Tijden, Sport & Vakantie', icon: Calendar },
 ];
+
+const ALL_NAV = [...NAV_PLANNING, ...NAV_TOOLS];
 
 function todayYMD() {
   const dt = new Date();
@@ -44,17 +62,44 @@ export default function App() {
   const [state, setState] = useState(null);
   const [booting, setBooting] = useState(true);
   const [activeTab, setActiveTab] = useState('today');
+  const [theme, setTheme] = useState(() => localStorage.getItem('planwerk_theme') || 'light');
 
   const [activeTimerTask, setActiveTimerTask] = useState(null);
   const [showAfterSchool, setShowAfterSchool] = useState(false);
   const [showEndOfDay, setShowEndOfDay] = useState(false);
+  const [showCmd, setShowCmd] = useState(false);
   const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('planwerk_theme', theme);
+  }, [theme]);
+
+  // Cmd+K / Ctrl+K sneltoets voor Command Palette
+  useEffect(() => {
+    function onKey(e) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCmd((v) => !v);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   function showToast(msg) {
     setToast(msg);
     setTimeout(() => {
       setToast((curr) => (curr === msg ? '' : curr));
     }, 4500);
+  }
+
+  function toggleTheme() {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      if (state) api.updateProfile({ theme: next }).catch(() => {});
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -65,22 +110,25 @@ export default function App() {
     }
     api
       .getState()
-      .then((s) => setState(s))
+      .then((s) => {
+        setState(s);
+        if (s.profile?.theme) setTheme(s.profile.theme);
+      })
       .catch(() => setStoredToken(null))
       .finally(() => setBooting(false));
   }, []);
 
-  // Automatische middag check-in ("Heb je nog huiswerk?") en avond-overzicht
+  // Automatische middag check-in & avond-overzicht
   useEffect(() => {
     if (!state || !state.onboarded) return;
+    if (state.schedule?.todayVacation?.mode === 'full_rest') return;
     const now = new Date();
     const today = todayYMD();
-    const dayOfWeek = now.getDay(); // 0=zo, 6=za
+    const dayOfWeek = now.getDay();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const schoolEndMin = hmToMinutes(state.profile?.schoolEndTime || '15:30');
     const eveningMin = hmToMinutes(state.profile?.eveningReviewTime || '20:00');
 
-    // Doordeweeks na schooltijd en voor avondoverzicht -> vraag of er huiswerk is
     if (
       dayOfWeek >= 1 &&
       dayOfWeek <= 5 &&
@@ -92,7 +140,6 @@ export default function App() {
       return;
     }
 
-    // Einde van de dag -> toon snel overzicht van tempo & voortgang
     if (nowMin >= eveningMin && state.profile?.lastEndOfDayReviewDate !== today) {
       setShowEndOfDay(true);
     }
@@ -107,8 +154,7 @@ export default function App() {
   async function handleDismissEndOfDay() {
     setShowEndOfDay(false);
     try {
-      const next = await api.updateProfile({ lastEndOfDayReviewDate: todayYMD() });
-      setState(next);
+      setState(await api.updateProfile({ lastEndOfDayReviewDate: todayYMD() }));
     } catch {
       // ignore
     }
@@ -117,47 +163,64 @@ export default function App() {
   if (booting) {
     return (
       <div className="auth-page">
-        <div style={{ fontSize: 14, color: 'var(--ink-muted)' }}>PlanWerk laden...</div>
+        <div style={{ fontSize: 14, color: 'var(--ink-muted)' }}>PlanWerk V2 laden...</div>
       </div>
     );
   }
 
-  if (!state) {
-    return <AuthScreen onAuthenticated={(s) => setState(s)} />;
-  }
-
-  if (!state.onboarded) {
-    return <OnboardingWizard initialState={state} onComplete={(s) => setState(s)} />;
-  }
+  if (!state) return <AuthScreen onAuthenticated={(s) => setState(s)} />;
+  if (!state.onboarded) return <OnboardingWizard initialState={state} onComplete={(s) => setState(s)} />;
 
   const openTaskCount = (state.tasks || []).filter((t) => t.status !== 'completed').length;
 
   return (
     <>
-      {/* Mobiele topbar */}
       <header className="mobile-header">
-        <div className="brand" style={{ padding: 0 }}>
+        <div className="brand">
           <div className="brand-mark">P</div>
-          <div className="brand-title">PlanWerk</div>
+          <div className="brand-title">PlanWerk <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>V2</span></div>
         </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={handleLogout}>
-          <LogOut size={15} /> Uitloggen
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={toggleTheme} title="Donkere/lichte modus">
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={handleLogout} title="Uitloggen">
+            <LogOut size={16} />
+          </button>
+        </div>
       </header>
 
       <div className="app-shell">
-        {/* Desktop Sidebar */}
         <aside className="sidebar">
-          <div className="brand">
-            <div className="brand-mark">P</div>
-            <div>
-              <div className="brand-title">PlanWerk</div>
-              <div className="brand-sub">AI Schoolwerkplanner</div>
+          <div className="brand-bar">
+            <div className="brand">
+              <div className="brand-mark">P</div>
+              <div>
+                <div className="brand-title">PlanWerk <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>V2</span></div>
+                <div className="brand-sub">AI Studie-OS</div>
+              </div>
             </div>
+            <button
+              id="theme-toggle-btn"
+              type="button"
+              className="btn btn-ghost btn-icon"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'Lichte modus' : 'Donkere modus'}
+            >
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
           </div>
 
+          <button id="cmd-open-btn" type="button" className="cmd-trigger" onClick={() => setShowCmd(true)}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Search size={13} /> Snel zoeken...
+            </span>
+            <span className="kbd">⌘K</span>
+          </button>
+
           <nav className="nav-list" aria-label="Hoofdnavigatie">
-            {NAV_ITEMS.map((item) => {
+            <div className="nav-section-label">Planning</div>
+            {NAV_PLANNING.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -167,11 +230,26 @@ export default function App() {
                   className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
                   onClick={() => setActiveTab(item.id)}
                 >
-                  <Icon size={17} />
+                  <Icon size={16} />
                   <span>{item.label}</span>
-                  {item.id === 'tasks' && openTaskCount > 0 && (
-                    <span className="nav-badge">{openTaskCount}</span>
-                  )}
+                  {item.id === 'tasks' && openTaskCount > 0 && <span className="nav-badge">{openTaskCount}</span>}
+                </button>
+              );
+            })}
+
+            <div className="nav-section-label" style={{ marginTop: 8 }}>Beheer & Hulp</div>
+            {NAV_TOOLS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  id={`nav-${item.id}`}
+                  type="button"
+                  className={`nav-item ${activeTab === item.id ? 'active' : ''}`}
+                  onClick={() => setActiveTab(item.id)}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -179,8 +257,8 @@ export default function App() {
 
           <div className="sidebar-footer">
             <div className="ai-pill">
-              <span>AI Concentratieprofiel</span>
-              <strong>{state.profile?.concentrationMinutes || 30} min focusblok</strong>
+              <span>Focus-Score</span>
+              <strong>{state.analytics?.focusScore ?? 100}% • {state.profile?.concentrationMinutes || 30}m</strong>
             </div>
 
             <div className="user-row">
@@ -188,19 +266,13 @@ export default function App() {
                 <div className="user-name">{state.user?.name}</div>
                 <div className="user-email">{state.user?.email}</div>
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                onClick={handleLogout}
-                title="Uitloggen"
-              >
+              <button type="button" className="btn btn-ghost btn-icon" onClick={handleLogout} title="Uitloggen">
                 <LogOut size={15} />
               </button>
             </div>
           </div>
         </aside>
 
-        {/* Hoofdscherm */}
         <main className="main-area">
           {activeTab === 'today' && (
             <DailyBriefing
@@ -210,34 +282,29 @@ export default function App() {
               onOpenEndOfDay={() => setShowEndOfDay(true)}
             />
           )}
-
           {activeTab === 'tasks' && (
-            <TaskList
-              state={state}
-              onStateChange={setState}
-              onStartTask={(task) => setActiveTimerTask(task)}
-            />
+            <TaskList state={state} onStateChange={setState} onStartTask={(task) => setActiveTimerTask(task)} />
           )}
-
+          {activeTab === 'exams' && (
+            <ExamWeekPlanner state={state} onStateChange={setState} onToast={showToast} />
+          )}
+          {activeTab === 'timetable' && (
+            <SchoolSchedule state={state} onStateChange={setState} onToast={showToast} />
+          )}
+          {activeTab === 'focus' && (
+            <DistractionsFocus state={state} onStateChange={setState} onToast={showToast} />
+          )}
           {activeTab === 'chat' && <StudyChat state={state} />}
-
-          {activeTab === 'subjects' && (
-            <SubjectsManager state={state} onStateChange={setState} />
-          )}
-
-          {activeTab === 'resources' && (
-            <ResourcesManager state={state} onStateChange={setState} />
-          )}
-
+          {activeTab === 'subjects' && <SubjectsManager state={state} onStateChange={setState} />}
+          {activeTab === 'resources' && <ResourcesManager state={state} onStateChange={setState} />}
           {activeTab === 'calendar' && (
             <CalendarSports state={state} onStateChange={setState} onToast={showToast} />
           )}
         </main>
       </div>
 
-      {/* Mobiele bottom nav */}
       <nav className="mobile-bottom-nav" aria-label="Mobiele navigatie">
-        {NAV_ITEMS.map((item) => {
+        {ALL_NAV.map((item) => {
           const Icon = item.icon;
           return (
             <button
@@ -246,27 +313,36 @@ export default function App() {
               className={`mobile-nav-btn ${activeTab === item.id ? 'active' : ''}`}
               onClick={() => setActiveTab(item.id)}
             >
-              <Icon size={18} />
+              <Icon size={17} />
               <span>{item.label.split(' ')[0]}</span>
             </button>
           );
         })}
       </nav>
 
-      {/* Modals */}
+      <CommandPalette
+        open={showCmd}
+        theme={theme}
+        onClose={() => setShowCmd(false)}
+        onNavigate={(tab) => setActiveTab(tab)}
+        onAction={(act) => {
+          if (act === 'afterschool') setShowAfterSchool(true);
+          else if (act === 'eod') setShowEndOfDay(true);
+          else if (act === 'toggleTheme') toggleTheme();
+        }}
+      />
+
       {activeTimerTask && (
         <FocusTimerModal
           task={activeTimerTask}
           profile={state.profile}
+          distractions={state.distractions}
+          onStateChange={setState}
           onClose={() => setActiveTimerTask(null)}
           onCompleted={(nextState, learningLogs) => {
             setState(nextState);
             setActiveTimerTask(null);
-            if (learningLogs?.length > 0) {
-              showToast(`AI bijgewerkt: ${learningLogs[0]}`);
-            } else {
-              showToast('Sessie opgeslagen en planning vernieuwd!');
-            }
+            showToast(learningLogs?.length ? `AI bijgewerkt: ${learningLogs[0]}` : 'Sessie opgeslagen en planning vernieuwd!');
           }}
         />
       )}

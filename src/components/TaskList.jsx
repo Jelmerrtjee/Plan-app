@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Coffee, Play, Plus, Trash2 } from 'lucide-react';
+import { Check, Coffee, Pin, Play, Plus, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import PriorityBadge from './PriorityBadge';
 
@@ -20,6 +20,7 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
   const [size, setSize] = useState('medium');
   const [difficulty, setDifficulty] = useState(3);
   const [manualMinutes, setManualMinutes] = useState('');
+  const [preferredStartTime, setPreferredStartTime] = useState('');
   const [deadline, setDeadline] = useState(defaultTomorrow());
   const [saving, setSaving] = useState(false);
 
@@ -44,11 +45,13 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
         size,
         difficulty: Number(difficulty),
         manualMinutes: manualMinutes ? Number(manualMinutes) : null,
+        preferredStartTime: preferredStartTime || null,
         deadline,
       });
       onStateChange(next);
       setTitle('');
       setManualMinutes('');
+      setPreferredStartTime('');
     } finally {
       setSaving(false);
     }
@@ -56,13 +59,11 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
 
   async function toggleComplete(task) {
     const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
-    const next = await api.updateTask(task.id, { status: nextStatus });
-    onStateChange(next);
+    onStateChange(await api.updateTask(task.id, { status: nextStatus }));
   }
 
   async function removeTask(id) {
-    const next = await api.deleteTask(id);
-    onStateChange(next);
+    onStateChange(await api.deleteTask(id));
   }
 
   const filtered = tasks.filter((t) => {
@@ -78,12 +79,11 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
         <div>
           <h1>Schoolwerk</h1>
           <p className="page-subtitle">
-            Voeg opdrachten toe met prioriteit, grootte en moeilijkheid — het AI-model berekent automatisch tijd, pauzes en planning.
+            Geef opdrachten in met prioriteit, eigen tijd of vast tijdslot — of laat de AI automatisch het slimste moment kiezen.
           </p>
         </div>
       </div>
 
-      {/* Nieuw schoolwerk formulier */}
       <form onSubmit={handleAdd} className="card stack-sm">
         <div style={{ fontWeight: 600, fontSize: 14 }}>Nieuwe taak toevoegen</div>
         <div className="grid-2">
@@ -107,23 +107,16 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
               onChange={(e) => handleSubjectSelect(e.target.value)}
             >
               {subjects.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
+                <option key={s.id} value={s.id}>{s.name}</option>
               ))}
             </select>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 10 }}>
           <div className="field">
             <label htmlFor="task-priority">Prioriteit</label>
-            <select
-              id="task-priority"
-              className="select"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-            >
+            <select id="task-priority" className="select" value={priority} onChange={(e) => setPriority(e.target.value)}>
               <option value="high">Hoog</option>
               <option value="medium">Midden</option>
               <option value="low">Laag</option>
@@ -132,12 +125,7 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
 
           <div className="field">
             <label htmlFor="task-size">Grootte</label>
-            <select
-              id="task-size"
-              className="select"
-              value={size}
-              onChange={(e) => setSize(e.target.value)}
-            >
+            <select id="task-size" className="select" value={size} onChange={(e) => setSize(e.target.value)}>
               <option value="small">Klein</option>
               <option value="medium">Normaal</option>
               <option value="large">Groot</option>
@@ -146,34 +134,22 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
 
           <div className="field">
             <label htmlFor="task-diff">Moeilijkheid</label>
-            <select
-              id="task-diff"
-              className="select"
-              value={difficulty}
-              onChange={(e) => setDifficulty(Number(e.target.value))}
-            >
-              <option value={1}>1 — Heel makkelijk</option>
-              <option value={2}>2 — Makkelijk</option>
-              <option value={3}>3 — Gemiddeld</option>
-              <option value={4}>4 — Moeilijk</option>
-              <option value={5}>5 — Heel moeilijk</option>
+            <select id="task-diff" className="select" value={difficulty} onChange={(e) => setDifficulty(Number(e.target.value))}>
+              <option value={1}>1/5</option>
+              <option value={2}>2/5</option>
+              <option value={3}>3/5</option>
+              <option value={4}>4/5</option>
+              <option value={5}>5/5</option>
             </select>
           </div>
 
           <div className="field">
             <label htmlFor="task-deadline">Deadline</label>
-            <input
-              id="task-deadline"
-              type="date"
-              className="input"
-              value={deadline}
-              onChange={(e) => setDeadline(e.target.value)}
-              required
-            />
+            <input id="task-deadline" type="date" className="input" value={deadline} onChange={(e) => setDeadline(e.target.value)} required />
           </div>
 
           <div className="field">
-            <label htmlFor="task-minutes">Eigen tijd (optioneel)</label>
+            <label htmlFor="task-minutes">Eigen duur (min)</label>
             <input
               id="task-minutes"
               type="number"
@@ -185,6 +161,17 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
               onChange={(e) => setManualMinutes(e.target.value)}
             />
           </div>
+
+          <div className="field">
+            <label htmlFor="task-pin">Vast tijdstip (optioneel)</label>
+            <input
+              id="task-pin"
+              type="time"
+              className="input"
+              value={preferredStartTime}
+              onChange={(e) => setPreferredStartTime(e.target.value)}
+            />
+          </div>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
@@ -194,36 +181,22 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
         </div>
       </form>
 
-      {/* Filters */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            type="button"
-            className={`btn btn-sm ${filterStatus === 'todo' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setFilterStatus('todo')}
-          >
+          <button type="button" className={`btn btn-sm ${filterStatus === 'todo' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setFilterStatus('todo')}>
             Openstaand ({tasks.filter((t) => t.status !== 'completed').length})
           </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${filterStatus === 'completed' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setFilterStatus('completed')}
-          >
+          <button type="button" className={`btn btn-sm ${filterStatus === 'completed' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setFilterStatus('completed')}>
             Afgerond ({tasks.filter((t) => t.status === 'completed').length})
           </button>
         </div>
-
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {['all', 'high', 'medium', 'low'].map((p) => (
             <button
               key={p}
               type="button"
-              className={`chip-btn ${filterPrio === p ? 'active' : ''}`}
-              style={
-                filterPrio === p
-                  ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' }
-                  : undefined
-              }
+              className="chip-btn"
+              style={filterPrio === p ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'var(--accent)' } : undefined}
               onClick={() => setFilterPrio(p)}
             >
               {p === 'all' ? 'Alle prioriteiten' : p === 'high' ? 'Hoog' : p === 'medium' ? 'Midden' : 'Laag'}
@@ -232,7 +205,6 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
         </div>
       </div>
 
-      {/* Lijst */}
       <div className="stack-sm">
         {filtered.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 32 }}>
@@ -242,12 +214,7 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
           filtered.map((task) => (
             <div key={task.id} className={`task-row ${task.status === 'completed' ? 'completed' : ''}`}>
               <div className="task-left">
-                <button
-                  type="button"
-                  className={`task-check ${task.status === 'completed' ? 'checked' : ''}`}
-                  onClick={() => toggleComplete(task)}
-                  title="Markeer als afgerond"
-                >
+                <button type="button" className={`task-check ${task.status === 'completed' ? 'checked' : ''}`} onClick={() => toggleComplete(task)}>
                   {task.status === 'completed' && <Check size={13} />}
                 </button>
                 <div style={{ minWidth: 0 }}>
@@ -255,14 +222,16 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
                     <span className="task-title">{task.title}</span>
                     <span className="tag">{task.subjectName}</span>
                     <PriorityBadge priority={task.priority} />
+                    {task.preferredStartTime && (
+                      <span className="tag">
+                        <Pin size={10} /> {task.preferredStartTime}
+                      </span>
+                    )}
                   </div>
                   <div className="task-meta">
                     <span>AI-schatting: {task.prediction?.studyMinutes || 30} min</span>
                     <span>•</span>
-                    <span>
-                      <Coffee size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                      {task.prediction?.breakCount || 0} pauzes
-                    </span>
+                    <span><Coffee size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />{task.prediction?.breakCount || 0} pauzes</span>
                     <span>•</span>
                     <span>Moeilijkheid {task.difficulty}/5</span>
                     <span>•</span>
@@ -270,23 +239,13 @@ export default function TaskList({ state, onStateChange, onStartTask }) {
                   </div>
                 </div>
               </div>
-
               <div className="task-actions">
                 {task.status !== 'completed' && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onStartTask(task)}
-                  >
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => onStartTask(task)}>
                     <Play size={13} /> Start
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-icon"
-                  onClick={() => removeTask(task.id)}
-                  title="Verwijder taak"
-                >
+                <button type="button" className="btn btn-ghost btn-icon" onClick={() => removeTask(task.id)}>
                   <Trash2 size={15} />
                 </button>
               </div>

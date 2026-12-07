@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Coffee, Pause, Play, X } from 'lucide-react';
+import { CheckCircle2, Coffee, Pause, Play, ShieldAlert, StickyNote, X } from 'lucide-react';
 import { api } from '../api';
 import PriorityBadge from './PriorityBadge';
 
@@ -9,7 +9,7 @@ function formatClock(totalSec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export default function FocusTimerModal({ task, profile, onClose, onCompleted }) {
+export default function FocusTimerModal({ task, profile, distractions = [], onStateChange, onClose, onCompleted }) {
   const estimatedMinutes = task.prediction?.studyMinutes || 30;
   const breakPlan = task.prediction?.breakPlan || [];
   const concentrationMin = profile?.concentrationMinutes || 30;
@@ -21,6 +21,9 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
   const [breakSecondsLeft, setBreakSecondsLeft] = useState(0);
   const [breaksTaken, setBreaksTaken] = useState(0);
   const [focusSegments, setFocusSegments] = useState([]);
+  const [showDistractionPicker, setShowDistractionPicker] = useState(false);
+  const [brainDump, setBrainDump] = useState('');
+  const [loggedNote, setLoggedNote] = useState('');
   const [saving, setSaving] = useState(false);
 
   const triggeredBreaksRef = useRef(new Set());
@@ -44,19 +47,14 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
     return () => clearInterval(id);
   }, [running, onBreak]);
 
-  // Controleer of AI een pauze aanraadt op basis van concentratieduur
   const currentStudyMin = Math.floor(studySeconds / 60);
   const suggestedBreak = breakPlan.find(
     (b) => currentStudyMin >= b.afterMinute && !triggeredBreaksRef.current.has(b.afterMinute)
   );
 
   function startBreak(minutes = profile?.breakShortMinutes || 5, markAfterMin = null) {
-    if (markAfterMin !== null) {
-      triggeredBreaksRef.current.add(markAfterMin);
-    }
-    if (segmentSeconds >= 60) {
-      setFocusSegments((prev) => [...prev, Math.round(segmentSeconds / 60)]);
-    }
+    if (markAfterMin !== null) triggeredBreaksRef.current.add(markAfterMin);
+    if (segmentSeconds >= 60) setFocusSegments((prev) => [...prev, Math.round(segmentSeconds / 60)]);
     setSegmentSeconds(0);
     setBreaksTaken((b) => b + 1);
     setBreakSecondsLeft(minutes * 60);
@@ -64,9 +62,20 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
     setRunning(true);
   }
 
-  function skipBreak() {
-    setOnBreak(false);
-    setBreakSecondsLeft(0);
+  async function logDistraction(dis) {
+    const next = await api.logDistraction(dis.id, task.id);
+    if (onStateChange) onStateChange(next);
+    setShowDistractionPicker(false);
+    setLoggedNote(`Afleiding gelogd (${dis.name}). Tip: ${dis.fix}`);
+  }
+
+  async function saveBrainDump(e) {
+    e.preventDefault();
+    if (!brainDump.trim()) return;
+    const next = await api.addScratchpadNote(brainDump.trim());
+    if (onStateChange) onStateChange(next);
+    setBrainDump('');
+    setLoggedNote('Gedachte geparkeerd in je Brain Dump — ga rustig door!');
   }
 
   async function finishTask(markCompleted = true) {
@@ -74,9 +83,7 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
     setRunning(false);
     try {
       const segments = [...focusSegments];
-      if (segmentSeconds >= 60) {
-        segments.push(Math.round(segmentSeconds / 60));
-      }
+      if (segmentSeconds >= 60) segments.push(Math.round(segmentSeconds / 60));
       const actualMinutes = Math.max(1, Math.round(studySeconds / 60));
       const res = await api.completeSession(task.id, {
         actualMinutes,
@@ -94,7 +101,7 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
 
   return (
     <div className="modal-backdrop">
-      <div className="modal-card" style={{ maxWidth: 480 }}>
+      <div className="modal-card" style={{ maxWidth: 500 }}>
         <div className="modal-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
@@ -103,7 +110,7 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
             </div>
             <h2 style={{ fontSize: 19 }}>{task.title}</h2>
           </div>
-          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} title="Sluiten">
+          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose}>
             <X size={18} />
           </button>
         </div>
@@ -117,7 +124,7 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
             <p style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: 18 }}>
               Even weg van je scherm, drink wat water — daarna ga je weer scherp door.
             </p>
-            <button type="button" className="btn btn-secondary" onClick={skipBreak}>
+            <button type="button" className="btn btn-secondary" onClick={() => { setOnBreak(false); setBreakSecondsLeft(0); }}>
               Pauze overslaan & verdergaan
             </button>
           </div>
@@ -135,66 +142,79 @@ export default function FocusTimerModal({ task, profile, onClose, onCompleted })
             {suggestedBreak && (
               <div
                 style={{
-                  padding: '12px 14px',
+                  padding: '11px 14px',
                   borderRadius: 'var(--radius-sm)',
                   background: 'var(--surface-subtle)',
                   border: '1px solid var(--border-strong)',
-                  marginBottom: 16,
+                  marginBottom: 14,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 10,
                 }}
               >
-                <div style={{ fontSize: 13 }}>
-                  <strong>AI Pauze-advies:</strong> Neem nu een {suggestedBreak.type} ({suggestedBreak.duration} min).
+                <div style={{ fontSize: 12.5 }}>
+                  <strong>AI Pauze-advies:</strong> Neem nu een {suggestedBreak.type} ({suggestedBreak.duration}m).
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => startBreak(suggestedBreak.duration, suggestedBreak.afterMinute)}
-                >
-                  <Coffee size={13} /> Start pauze
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => startBreak(suggestedBreak.duration, suggestedBreak.afterMinute)}>
+                  <Coffee size={13} /> Pauze
                 </button>
               </div>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setRunning((r) => !r)}
-              >
-                {running ? <Pause size={15} /> : <Play size={15} />}
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setRunning((r) => !r)}>
+                {running ? <Pause size={14} /> : <Play size={14} />}
                 {running ? 'Pauzeer' : 'Hervat'}
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => startBreak(profile?.breakShortMinutes || 5)}
-              >
-                <Coffee size={15} /> Korte pauze ({profile?.breakShortMinutes || 5}m)
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => startBreak(profile?.breakShortMinutes || 5)}>
+                <Coffee size={14} /> Pauze ({profile?.breakShortMinutes || 5}m)
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowDistractionPicker((v) => !v)}>
+                <ShieldAlert size={14} /> Ik was afgeleid
               </button>
             </div>
+
+            {showDistractionPicker && distractions.length > 0 && (
+              <div style={{ padding: 12, borderRadius: 'var(--radius-sm)', background: 'var(--surface-subtle)', marginBottom: 12 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8 }}>Waardoor werd je afgeleid?</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {distractions.map((d) => (
+                    <button key={d.id} type="button" className="chip-btn" onClick={() => logDistraction(d)}>
+                      {d.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {loggedNote && (
+              <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', background: 'var(--surface-subtle)', padding: '8px 12px', borderRadius: 'var(--radius-sm)', marginBottom: 12 }}>
+                {loggedNote}
+              </div>
+            )}
+
+            {/* Quick Brain Dump */}
+            <form onSubmit={saveBrainDump} style={{ display: 'flex', gap: 6 }}>
+              <input
+                className="input"
+                style={{ fontSize: 12.5, padding: '7px 10px' }}
+                placeholder="Gedachte parkeren (Brain Dump) zonder afleiding..."
+                value={brainDump}
+                onChange={(e) => setBrainDump(e.target.value)}
+              />
+              <button type="submit" className="btn btn-secondary btn-sm" title="Parkeer gedachte">
+                <StickyNote size={13} />
+              </button>
+            </form>
           </>
         )}
 
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={saving}
-            onClick={() => finishTask(false)}
-          >
-            Tijd opslaan (nog niet af)
+          <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={() => finishTask(false)}>
+            Tijd opslaan
           </button>
-          <button
-            id="timer-complete-btn"
-            type="button"
-            className="btn btn-primary"
-            disabled={saving}
-            onClick={() => finishTask(true)}
-          >
+          <button id="timer-complete-btn" type="button" className="btn btn-primary" disabled={saving} onClick={() => finishTask(true)}>
             <CheckCircle2 size={15} /> {saving ? 'AI bijwerken...' : 'Taak afronden'}
           </button>
         </div>

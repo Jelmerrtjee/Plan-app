@@ -15,16 +15,12 @@ async function request(path, options = {}) {
   if (!(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401) {
-      setStoredToken(null);
-    }
+    if (res.status === 401) setStoredToken(null);
     throw new Error(data.error || 'Er ging iets mis.');
   }
   return data;
@@ -48,13 +44,38 @@ export const api = {
   completeSession: (id, payload) =>
     request(`/api/tasks/${id}/complete-session`, { method: 'POST', body: JSON.stringify(payload) }),
 
+  // V2: Schoolrooster
+  addTimetableClass: (payload) => request('/api/timetable', { method: 'POST', body: JSON.stringify(payload) }),
+  applyTimetablePreset: () => request('/api/timetable/preset', { method: 'POST' }),
+  deleteTimetableClass: (id) => request(`/api/timetable/${id}`, { method: 'DELETE' }),
+
+  // V2: Toetsweek
+  addExamWeek: (payload) => request('/api/exam-weeks', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteExamWeek: (id) => request(`/api/exam-weeks/${id}`, { method: 'DELETE' }),
+  addExamToWeek: (weekId, payload) =>
+    request(`/api/exam-weeks/${weekId}/exams`, { method: 'POST', body: JSON.stringify(payload) }),
+  deleteExamFromWeek: (weekId, examId) =>
+    request(`/api/exam-weeks/${weekId}/exams/${examId}`, { method: 'DELETE' }),
+  generateExamWeekSchedule: (weekId) => request(`/api/exam-weeks/${weekId}/generate`, { method: 'POST' }),
+
+  // V2: Vakanties
+  addVacation: (payload) => request('/api/vacations', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteVacation: (id) => request(`/api/vacations/${id}`, { method: 'DELETE' }),
+
+  // V2: Afleidingen & Brain Dump
+  addDistraction: (payload) => request('/api/distractions', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteDistraction: (id) => request(`/api/distractions/${id}`, { method: 'DELETE' }),
+  logDistraction: (id, taskId = null) =>
+    request(`/api/distractions/${id}/log`, { method: 'POST', body: JSON.stringify({ taskId }) }),
+  addScratchpadNote: (text) => request('/api/scratchpad', { method: 'POST', body: JSON.stringify({ text }) }),
+  deleteScratchpadNote: (id) => request(`/api/scratchpad/${id}`, { method: 'DELETE' }),
+
+  // Resources & Calendar & Chat
   addResource: (payload) => request('/api/resources', { method: 'POST', body: JSON.stringify(payload) }),
   uploadResourcePdf: (formData) => request('/api/resources/upload', { method: 'POST', body: formData }),
   deleteResource: (id) => request(`/api/resources/${id}`, { method: 'DELETE' }),
-
   syncGoogleIcs: (payload) => request('/api/calendar/sync-ics', { method: 'POST', body: JSON.stringify(payload) }),
   addCalendarEvent: (payload) => request('/api/calendar/events', { method: 'POST', body: JSON.stringify(payload) }),
   deleteCalendarEvent: (id) => request(`/api/calendar/events/${id}`, { method: 'DELETE' }),
-
   sendChat: (message) => request('/api/chat', { method: 'POST', body: JSON.stringify({ message }) }),
 };

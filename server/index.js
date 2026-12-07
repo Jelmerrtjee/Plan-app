@@ -11,7 +11,9 @@ import { hashPassword, verifyPassword, createToken, authMiddleware } from './aut
 import { parseIcsEvents } from './icsParser.js';
 import {
   buildSchedule,
+  computeAnalytics,
   generateEndOfDaySummary,
+  generateExamWeekTasks,
   learnFromCompletedSession,
   predictTaskDuration,
   answerStudyChat,
@@ -27,7 +29,6 @@ const PORT = Number(process.env.PORT || 3001);
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
-// Zorg dat uploads dir bestaat en veilig geserveerd wordt
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 app.use('/uploads', express.static(UPLOADS_DIR));
 
@@ -35,19 +36,16 @@ const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname || '').slice(0, 10) || '.pdf';
-    const safeName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
-    cb(null, safeName);
+    cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
   },
 });
-const upload = multer({
-  storage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15 MB max
-});
+const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 } });
 
 function buildFullState(userId, userAccount) {
   const userData = getUserData(userId);
   const schedule = buildSchedule(userData);
   const endOfDay = generateEndOfDaySummary(userData);
+  const analytics = computeAnalytics(userData);
   return {
     user: {
       id: userAccount.id,
@@ -59,20 +57,30 @@ function buildFullState(userId, userAccount) {
     subjects: userData.subjects,
     tasks: userData.tasks.map((t) => {
       const sub = userData.subjects.find((s) => s.id === t.subjectId);
-      const prediction = predictTaskDuration(t, sub, userData.profile);
       return {
         ...t,
         subjectName: sub?.name || t.subjectName || 'Algemeen',
-        prediction,
+        prediction: predictTaskDuration(t, sub, userData.profile),
       };
     }),
     resources: userData.resources,
     calendar: userData.calendar,
-    sessions: userData.sessions.slice(-50),
+    schoolTimetable: userData.schoolTimetable,
+    examWeeks: userData.examWeeks,
+    vacations: userData.vacations,
+    distractions: userData.distractions,
+    distractionLogs: userData.distractionLogs.slice(-60),
+    scratchpadNotes: userData.scratchpadNotes.slice(0, 30),
+    sessions: userData.sessions.slice(-60),
     aiHistory: userData.aiHistory,
     schedule,
     endOfDay,
+    analytics,
   };
+}
+
+function getUser(userId) {
+  return loadDB().users.find((u) => u.id === userId);
 }
 
 // ==================== AUTH ====================
@@ -82,16 +90,12 @@ app.post('/api/auth/register', (req, res) => {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanName = String(name || '').trim();
   if (!cleanName || !cleanEmail || !password || password.length < 6) {
-    return res.status(400).json({
-      error: 'Vul je naam, een geldig e-mailadres en een wachtwoord van minimaal 6 tekens in.',
-    });
+    return res.status(400).json({ error: 'Vul je naam, geldig e-mailadres en wachtwoord (min. 6 tekens) in.' });
   }
-
   const db = loadDB();
   if (db.users.some((u) => u.email === cleanEmail)) {
     return res.status(409).json({ error: 'Er bestaat al een account met dit e-mailadres.' });
   }
-
   const user = {
     id: `usr-${crypto.randomBytes(8).toString('hex')}`,
     name: cleanName,
@@ -99,48 +103,41 @@ app.post('/api/auth/register', (req, res) => {
     passwordHash: hashPassword(password),
     createdAt: new Date().toISOString(),
   };
-
   db.users.push(user);
   saveDB(db);
-  getUserData(user.id); // initialiseer standaarddata
-
+  getUserData(user.id);
   const token = createToken({ userId: user.id, email: user.email });
-  res.status(201).json({
-    token,
-    state: buildFullState(user.id, user),
-  });
+  res.status(201).json({ token, state: buildFullState(user.id, user) });
 });
 
 app.post('/api/auth/login', (req, res) => {
   const { email, password } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
-  const db = loadDB();
-  const user = db.users.find((u) => u.email === cleanEmail);
-
+  const user = loadDB().users.find((u) => u.email === cleanEmail);
   if (!user || !verifyPassword(password || '', user.passwordHash)) {
     return res.status(401).json({ error: 'Onjuist e-mailadres of wachtwoord.' });
   }
-
   const token = createToken({ userId: user.id, email: user.email });
-  res.json({
-    token,
-    state: buildFullState(user.id, user),
-  });
+  res.json({ token, state: buildFullState(user.id, user) });
 });
 
-// ==================== PROTECTED STATE ====================
+// ==================== STATE & PROFILE ====================
 
 app.get('/api/state', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   if (!user) return res.status(404).json({ error: 'Account niet gevonden.' });
   res.json(buildFullState(user.id, user));
 });
 
+app.get('/api/export', authMiddleware, (req, res) => {
+  const data = getUserData(req.user.userId);
+  res.setHeader('Content-Disposition', 'attachment; filename="planwerk-backup.json"');
+  res.json(data);
+});
+
 app.post('/api/onboarding', authMiddleware, async (req, res) => {
-  const { profile, subjects, manualEvents, googleIcsUrl, resources } = req.body || {};
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const { profile, subjects, manualEvents, googleIcsUrl, resources, distractions } = req.body || {};
+  const user = getUser(req.user.userId);
   if (!user) return res.status(404).json({ error: 'Account niet gevonden.' });
 
   let importedEvents = [];
@@ -149,12 +146,11 @@ app.post('/api/onboarding', authMiddleware, async (req, res) => {
     try {
       const resp = await fetch(googleIcsUrl.trim());
       if (resp.ok) {
-        const icsText = await resp.text();
-        importedEvents = parseIcsEvents(icsText);
+        importedEvents = parseIcsEvents(await resp.text());
         syncedAt = new Date().toISOString();
       }
     } catch {
-      // Negeer netwerkfout tijdens onboarding; gebruiker kan later opnieuw synchroniseren
+      // Negeer netwerkfout tijdens onboarding
     }
   }
 
@@ -198,10 +194,10 @@ app.post('/api/onboarding', authMiddleware, async (req, res) => {
       }
     }
     if (Array.isArray(resources)) {
-      const existingById = new Map(data.resources.map((r) => [r.id, r]));
+      const map = new Map(data.resources.map((r) => [r.id, r]));
       for (const r of resources) {
         const id = r.id || `res-${crypto.randomBytes(4).toString('hex')}`;
-        existingById.set(id, {
+        map.set(id, {
           id,
           subjectId: r.subjectId || data.subjects[0]?.id || '',
           title: String(r.title || 'Hulpmiddel').trim(),
@@ -213,7 +209,15 @@ app.post('/api/onboarding', authMiddleware, async (req, res) => {
           createdAt: r.createdAt || new Date().toISOString(),
         });
       }
-      data.resources = Array.from(existingById.values());
+      data.resources = Array.from(map.values());
+    }
+    if (Array.isArray(distractions) && distractions.length > 0) {
+      data.distractions = distractions.map((d) => ({
+        id: d.id || `dis-${crypto.randomBytes(4).toString('hex')}`,
+        name: String(d.name || 'Afleiding').trim(),
+        fix: String(d.fix || '').trim(),
+        hits: Number(d.hits || 0),
+      }));
     }
     return data;
   });
@@ -222,8 +226,7 @@ app.post('/api/onboarding', authMiddleware, async (req, res) => {
 });
 
 app.put('/api/profile', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.profile = { ...data.profile, ...(req.body || {}) };
     return data;
@@ -231,15 +234,12 @@ app.put('/api/profile', authMiddleware, (req, res) => {
   res.json(buildFullState(user.id, user));
 });
 
-// ==================== SUBJECTS (VAKKEN) ====================
+// ==================== SUBJECTS ====================
 
 app.post('/api/subjects', authMiddleware, (req, res) => {
   const { name, defaultDifficulty, defaultSize } = req.body || {};
-  if (!name || !String(name).trim()) {
-    return res.status(400).json({ error: 'Geef een vaknaam op.' });
-  }
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  if (!name || !String(name).trim()) return res.status(400).json({ error: 'Geef een vaknaam op.' });
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.subjects.push({
       id: `sub-${crypto.randomBytes(4).toString('hex')}`,
@@ -257,8 +257,7 @@ app.post('/api/subjects', authMiddleware, (req, res) => {
 });
 
 app.put('/api/subjects/:id', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     const sub = data.subjects.find((s) => s.id === req.params.id);
     if (sub) {
@@ -280,8 +279,7 @@ app.put('/api/subjects/:id', authMiddleware, (req, res) => {
 });
 
 app.delete('/api/subjects/:id', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.subjects = data.subjects.filter((s) => s.id !== req.params.id);
     return data;
@@ -289,7 +287,7 @@ app.delete('/api/subjects/:id', authMiddleware, (req, res) => {
   res.json(buildFullState(user.id, user));
 });
 
-// ==================== TASKS (SCHOOLWERK) ====================
+// ==================== TASKS ====================
 
 function createTaskObject(input, subjects) {
   const subject = subjects.find((s) => s.id === input.subjectId) || subjects[0];
@@ -302,6 +300,10 @@ function createTaskObject(input, subjects) {
     size: ['small', 'medium', 'large'].includes(input.size) ? input.size : subject?.defaultSize || 'medium',
     difficulty: Math.max(1, Math.min(5, Number(input.difficulty || subject?.defaultDifficulty || 3))),
     manualMinutes: input.manualMinutes ? Number(input.manualMinutes) : null,
+    preferredStartTime: input.preferredStartTime || null,
+    scheduledDate: input.scheduledDate || null,
+    examWeekId: input.examWeekId || null,
+    examId: input.examId || null,
     deadline: input.deadline || todayYMD(),
     notes: String(input.notes || '').trim(),
     status: 'todo',
@@ -313,11 +315,9 @@ function createTaskObject(input, subjects) {
 }
 
 app.post('/api/tasks', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
-    const task = createTaskObject(req.body || {}, data.subjects);
-    data.tasks.unshift(task);
+    data.tasks.unshift(createTaskObject(req.body || {}, data.subjects));
     return data;
   });
   res.status(201).json(buildFullState(user.id, user));
@@ -325,8 +325,7 @@ app.post('/api/tasks', authMiddleware, (req, res) => {
 
 app.post('/api/tasks/bulk', authMiddleware, (req, res) => {
   const { items, markAfterSchoolDone } = req.body || {};
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     if (Array.isArray(items)) {
       for (const item of items) {
@@ -334,31 +333,26 @@ app.post('/api/tasks/bulk', authMiddleware, (req, res) => {
         data.tasks.unshift(createTaskObject(item, data.subjects));
       }
     }
-    if (markAfterSchoolDone) {
-      data.profile.lastAfterSchoolCheckDate = todayYMD();
-    }
+    if (markAfterSchoolDone) data.profile.lastAfterSchoolCheckDate = todayYMD();
     return data;
   });
   res.status(201).json(buildFullState(user.id, user));
 });
 
 app.put('/api/tasks/:id', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     const task = data.tasks.find((t) => t.id === req.params.id);
     if (task) {
-      const allowed = ['subjectId', 'title', 'priority', 'size', 'difficulty', 'manualMinutes', 'deadline', 'notes', 'status'];
-      for (const k of allowed) {
-        if (req.body[k] !== undefined) task[k] = req.body[k];
-      }
+      const allowed = [
+        'subjectId', 'title', 'priority', 'size', 'difficulty', 'manualMinutes',
+        'preferredStartTime', 'scheduledDate', 'deadline', 'notes', 'status',
+      ];
+      for (const k of allowed) if (req.body[k] !== undefined) task[k] = req.body[k];
       const sub = data.subjects.find((s) => s.id === task.subjectId);
       if (sub) task.subjectName = sub.name;
-      if (task.status === 'completed' && !task.completedAt) {
-        task.completedAt = new Date().toISOString();
-      } else if (task.status !== 'completed') {
-        task.completedAt = null;
-      }
+      if (task.status === 'completed' && !task.completedAt) task.completedAt = new Date().toISOString();
+      else if (task.status !== 'completed') task.completedAt = null;
     }
     return data;
   });
@@ -366,8 +360,7 @@ app.put('/api/tasks/:id', authMiddleware, (req, res) => {
 });
 
 app.delete('/api/tasks/:id', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.tasks = data.tasks.filter((t) => t.id !== req.params.id);
     return data;
@@ -375,18 +368,14 @@ app.delete('/api/tasks/:id', authMiddleware, (req, res) => {
   res.json(buildFullState(user.id, user));
 });
 
-// ==================== FOCUS SESSION & AI LEARNING ====================
-
 app.post('/api/tasks/:id/complete-session', authMiddleware, (req, res) => {
   const { actualMinutes, focusSegmentsMinutes, markCompleted = true, breaksTaken = 0 } = req.body || {};
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   let learningLogs = [];
 
   updateUserData(user.id, (data) => {
     const task = data.tasks.find((t) => t.id === req.params.id);
     if (!task) return data;
-
     const subject = data.subjects.find((s) => s.id === task.subjectId);
     const pred = predictTaskDuration(task, subject, data.profile);
     const actual = Math.max(1, Math.round(Number(actualMinutes || 1)));
@@ -403,35 +392,276 @@ app.post('/api/tasks/:id/complete-session', authMiddleware, (req, res) => {
       focusSegmentsMinutes: Array.isArray(focusSegmentsMinutes) ? focusSegmentsMinutes : [actual],
       completedAt: new Date().toISOString(),
     };
-
     data.sessions.push(session);
     task.actualMinutes = (task.actualMinutes || 0) + actual;
     task.estimatedMinutes = pred.studyMinutes;
-
     if (markCompleted) {
       task.status = 'completed';
       task.completedAt = new Date().toISOString();
     }
-
     learningLogs = learnFromCompletedSession(data, session);
     return data;
   });
 
-  res.json({
-    learningLogs,
-    state: buildFullState(user.id, user),
-  });
+  res.json({ learningLogs, state: buildFullState(user.id, user) });
 });
 
-// ==================== RESOURCES (HULPMIDDELEN & PDF UPLOAD) ====================
+// ==================== V2: SCHOOLROOSTER ====================
+
+app.post('/api/timetable', authMiddleware, (req, res) => {
+  const { dayOfWeek, startTime, endTime, subjectId, subjectName, room, teacher } = req.body || {};
+  if (!startTime || !endTime) return res.status(400).json({ error: 'Vul start- en eindtijd in.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const sub = data.subjects.find((s) => s.id === subjectId);
+    data.schoolTimetable.push({
+      id: `cls-${crypto.randomBytes(4).toString('hex')}`,
+      dayOfWeek: Number(dayOfWeek || 1),
+      startTime,
+      endTime,
+      subjectId: sub?.id || subjectId || '',
+      subjectName: sub?.name || String(subjectName || 'Les').trim(),
+      room: String(room || '').trim(),
+      teacher: String(teacher || '').trim(),
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.post('/api/timetable/preset', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const subs = data.subjects;
+    const pick = (idx) => subs[idx % Math.max(1, subs.length)] || { id: '', name: 'Les' };
+    const sample = [
+      { dayOfWeek: 1, startTime: '08:30', endTime: '09:20', idx: 0, room: 'B204' },
+      { dayOfWeek: 1, startTime: '09:20', endTime: '10:10', idx: 1, room: 'N102' },
+      { dayOfWeek: 1, startTime: '10:30', endTime: '11:20', idx: 2, room: 'A110' },
+      { dayOfWeek: 1, startTime: '13:30', endTime: '15:10', idx: 3, room: 'C008' },
+      { dayOfWeek: 2, startTime: '08:30', endTime: '10:10', idx: 1, room: 'N102' },
+      { dayOfWeek: 2, startTime: '11:20', endTime: '12:10', idx: 4, room: 'A201' },
+      { dayOfWeek: 2, startTime: '13:30', endTime: '15:10', idx: 0, room: 'B204' },
+      { dayOfWeek: 3, startTime: '09:20', endTime: '11:00', idx: 5, room: 'Lab 2' },
+      { dayOfWeek: 3, startTime: '11:20', endTime: '13:00', idx: 2, room: 'A110' },
+      { dayOfWeek: 4, startTime: '08:30', endTime: '10:10', idx: 0, room: 'B204' },
+      { dayOfWeek: 4, startTime: '13:30', endTime: '15:30', idx: 1, room: 'N102' },
+      { dayOfWeek: 5, startTime: '08:30', endTime: '10:10', idx: 3, room: 'C008' },
+      { dayOfWeek: 5, startTime: '11:20', endTime: '14:20', idx: 4, room: 'A201' },
+    ];
+    data.schoolTimetable = sample.map((s) => {
+      const sub = pick(s.idx);
+      return {
+        id: `cls-${crypto.randomBytes(4).toString('hex')}`,
+        dayOfWeek: s.dayOfWeek,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        subjectId: sub.id,
+        subjectName: sub.name,
+        room: s.room,
+        teacher: '',
+      };
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/timetable/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.schoolTimetable = data.schoolTimetable.filter((c) => c.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+// ==================== V2: TOETSWEEK PLANNERS ====================
+
+app.post('/api/exam-weeks', authMiddleware, (req, res) => {
+  const { name, startDate, endDate } = req.body || {};
+  if (!name || !startDate) return res.status(400).json({ error: 'Geef een naam en startdatum voor de toetsweek op.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.examWeeks.unshift({
+      id: `ew-${crypto.randomBytes(4).toString('hex')}`,
+      name: String(name).trim(),
+      startDate,
+      endDate: endDate || startDate,
+      exams: [],
+      generatedAt: null,
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/exam-weeks/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.examWeeks = data.examWeeks.filter((w) => w.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/exam-weeks/:id/exams', authMiddleware, (req, res) => {
+  const { subjectId, topic, examDate, weight, difficulty, targetStudyMinutes } = req.body || {};
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const ew = data.examWeeks.find((w) => w.id === req.params.id);
+    if (!ew) return data;
+    const sub = data.subjects.find((s) => s.id === subjectId) || data.subjects[0];
+    ew.exams.push({
+      id: `ex-${crypto.randomBytes(4).toString('hex')}`,
+      subjectId: sub?.id || '',
+      subjectName: sub?.name || 'Vak',
+      topic: String(topic || 'Toetsstof').trim(),
+      examDate: examDate || ew.startDate,
+      weight: Number(weight || 2),
+      difficulty: Math.max(1, Math.min(5, Number(difficulty || sub?.defaultDifficulty || 4))),
+      targetStudyMinutes: Math.max(45, Number(targetStudyMinutes || 120)),
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/exam-weeks/:id/exams/:examId', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const ew = data.examWeeks.find((w) => w.id === req.params.id);
+    if (ew) ew.exams = ew.exams.filter((e) => e.id !== req.params.examId);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/exam-weeks/:id/generate', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  let generatedCount = 0;
+  updateUserData(user.id, (data) => {
+    const ew = data.examWeeks.find((w) => w.id === req.params.id);
+    if (!ew) return data;
+    // Verwijder eerdere openstaande gegenereerde taken van deze toetsweek zodat er geen dubbele ontstaan
+    data.tasks = data.tasks.filter((t) => !(t.examWeekId === ew.id && t.status !== 'completed'));
+    const generated = generateExamWeekTasks(ew, data.subjects);
+    for (const item of generated) {
+      data.tasks.unshift(createTaskObject(item, data.subjects));
+    }
+    generatedCount = generated.length;
+    ew.generatedAt = new Date().toISOString();
+    return data;
+  });
+  res.json({ generatedCount, state: buildFullState(user.id, user) });
+});
+
+// ==================== V2: VAKANTIES ====================
+
+app.post('/api/vacations', authMiddleware, (req, res) => {
+  const { name, startDate, endDate, mode = 'full_rest', maxMinutesPerDay = 45 } = req.body || {};
+  if (!name || !startDate || !endDate) return res.status(400).json({ error: 'Vul naam, startdatum en einddatum in.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.vacations.unshift({
+      id: `vac-${crypto.randomBytes(4).toString('hex')}`,
+      name: String(name).trim(),
+      startDate,
+      endDate,
+      mode: mode === 'light_study' ? 'light_study' : 'full_rest',
+      maxMinutesPerDay: Number(maxMinutesPerDay || 45),
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/vacations/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.vacations = data.vacations.filter((v) => v.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+// ==================== V2: AFLEIDINGEN & BRAIN DUMP ====================
+
+app.post('/api/distractions', authMiddleware, (req, res) => {
+  const { name, fix } = req.body || {};
+  if (!name || !String(name).trim()) return res.status(400).json({ error: 'Geef een afleiding op.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.distractions.unshift({
+      id: `dis-${crypto.randomBytes(4).toString('hex')}`,
+      name: String(name).trim(),
+      fix: String(fix || 'Zet meldingen uit en ga direct terug naar je taak').trim(),
+      hits: 0,
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/distractions/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.distractions = data.distractions.filter((d) => d.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/distractions/:id/log', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    const dis = data.distractions.find((d) => d.id === req.params.id);
+    if (dis) {
+      dis.hits = (dis.hits || 0) + 1;
+      data.distractionLogs.push({
+        id: `dlog-${crypto.randomBytes(4).toString('hex')}`,
+        distractionId: dis.id,
+        name: dis.name,
+        date: todayYMD(),
+        timestamp: new Date().toISOString(),
+        taskId: req.body?.taskId || null,
+      });
+    }
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+app.post('/api/scratchpad', authMiddleware, (req, res) => {
+  const { text } = req.body || {};
+  if (!text || !String(text).trim()) return res.status(400).json({ error: 'Lege notitie.' });
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.scratchpadNotes.unshift({
+      id: `note-${crypto.randomBytes(4).toString('hex')}`,
+      text: String(text).trim(),
+      createdAt: new Date().toISOString(),
+    });
+    return data;
+  });
+  res.status(201).json(buildFullState(user.id, user));
+});
+
+app.delete('/api/scratchpad/:id', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  updateUserData(user.id, (data) => {
+    data.scratchpadNotes = data.scratchpadNotes.filter((n) => n.id !== req.params.id);
+    return data;
+  });
+  res.json(buildFullState(user.id, user));
+});
+
+// ==================== RESOURCES & CALENDAR & CHAT ====================
 
 app.post('/api/resources', authMiddleware, (req, res) => {
   const { subjectId, title, type, url, tags, description } = req.body || {};
-  if (!title || !String(title).trim()) {
-    return res.status(400).json({ error: 'Geef een titel op voor je hulpmiddel.' });
-  }
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  if (!title || !String(title).trim()) return res.status(400).json({ error: 'Geef een titel op.' });
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.resources.unshift({
       id: `res-${crypto.randomBytes(5).toString('hex')}`,
@@ -450,21 +680,16 @@ app.post('/api/resources', authMiddleware, (req, res) => {
 });
 
 app.post('/api/resources/upload', authMiddleware, upload.single('file'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'Geen bestand geüpload.' });
-  }
+  if (!req.file) return res.status(400).json({ error: 'Geen bestand geüpload.' });
   const { subjectId, title, tags, description } = req.body || {};
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
-  const fileUrl = `/uploads/${req.file.filename}`;
-
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.resources.unshift({
       id: `res-${crypto.randomBytes(5).toString('hex')}`,
       subjectId: subjectId || data.subjects[0]?.id || '',
       title: String(title || req.file.originalname || 'PDF Document').trim(),
       type: 'pdf',
-      url: fileUrl,
+      url: `/uploads/${req.file.filename}`,
       fileName: req.file.originalname,
       tags: String(tags || '').trim(),
       description: String(description || '').trim(),
@@ -472,13 +697,11 @@ app.post('/api/resources/upload', authMiddleware, upload.single('file'), (req, r
     });
     return data;
   });
-
   res.status(201).json(buildFullState(user.id, user));
 });
 
 app.delete('/api/resources/:id', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.resources = data.resources.filter((r) => r.id !== req.params.id);
     return data;
@@ -486,55 +709,35 @@ app.delete('/api/resources/:id', authMiddleware, (req, res) => {
   res.json(buildFullState(user.id, user));
 });
 
-// ==================== GOOGLE CALENDAR & SPORT ====================
-
 app.post('/api/calendar/sync-ics', authMiddleware, async (req, res) => {
   const { googleIcsUrl, icsContent } = req.body || {};
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
-
+  const user = getUser(req.user.userId);
   let rawIcs = icsContent || '';
   if (!rawIcs && googleIcsUrl) {
     try {
       const resp = await fetch(googleIcsUrl.trim());
-      if (!resp.ok) {
-        return res.status(400).json({
-          error: 'Kon de Google Agenda iCal-link niet ophalen. Controleer of je het geheime iCal-adres (.ics) gebruikt.',
-        });
-      }
+      if (!resp.ok) return res.status(400).json({ error: 'Kon de Google Agenda iCal-link niet ophalen.' });
       rawIcs = await resp.text();
     } catch {
-      return res.status(400).json({
-        error: 'Netwerkfout bij het ophalen van de Google Agenda-link. Je kunt ook een .ics bestand uploaden.',
-      });
+      return res.status(400).json({ error: 'Netwerkfout bij ophalen Google Agenda-link. Upload eventueel een .ics bestand.' });
     }
   }
+  if (!rawIcs || !rawIcs.includes('BEGIN:VCALENDAR')) return res.status(400).json({ error: 'Ongeldig .ics formaat.' });
 
-  if (!rawIcs || !rawIcs.includes('BEGIN:VCALENDAR')) {
-    return res.status(400).json({ error: 'Ongeldig iCalendar (.ics) formaat.' });
-  }
-
-  const events = parseIcsEvents(rawIcs, 14);
+  const events = parseIcsEvents(rawIcs, 21);
   updateUserData(user.id, (data) => {
     if (googleIcsUrl !== undefined) data.calendar.googleIcsUrl = String(googleIcsUrl || '').trim();
     data.calendar.importedEvents = events;
     data.calendar.lastSyncedAt = new Date().toISOString();
     return data;
   });
-
-  res.json({
-    importedCount: events.length,
-    state: buildFullState(user.id, user),
-  });
+  res.json({ importedCount: events.length, state: buildFullState(user.id, user) });
 });
 
 app.post('/api/calendar/events', authMiddleware, (req, res) => {
   const { title, daysOfWeek, date, startTime, endTime, isSport = true } = req.body || {};
-  if (!title || !startTime || !endTime) {
-    return res.status(400).json({ error: 'Vul een naam, starttijd en eindtijd in.' });
-  }
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  if (!title || !startTime || !endTime) return res.status(400).json({ error: 'Vul naam, start- en eindtijd in.' });
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.calendar.manualEvents.push({
       id: `ev-${crypto.randomBytes(5).toString('hex')}`,
@@ -551,8 +754,7 @@ app.post('/api/calendar/events', authMiddleware, (req, res) => {
 });
 
 app.delete('/api/calendar/events/:id', authMiddleware, (req, res) => {
-  const db = loadDB();
-  const user = db.users.find((u) => u.id === req.user.userId);
+  const user = getUser(req.user.userId);
   updateUserData(user.id, (data) => {
     data.calendar.manualEvents = data.calendar.manualEvents.filter((e) => e.id !== req.params.id);
     return data;
@@ -560,25 +762,19 @@ app.delete('/api/calendar/events/:id', authMiddleware, (req, res) => {
   res.json(buildFullState(user.id, user));
 });
 
-// ==================== STUDIEHULP CHAT ====================
-
 app.post('/api/chat', authMiddleware, (req, res) => {
-  const { message } = req.body || {};
   const userData = getUserData(req.user.userId);
-  const response = answerStudyChat(userData, message);
-  res.json(response);
+  res.json(answerStudyChat(userData, req.body?.message));
 });
 
-// ==================== SERVE FRONTEND IN PRODUCTION ====================
+// ==================== STATIC PRODUCTION FRONTEND ====================
 
 const distDir = path.join(__dirname, '..', 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
-  app.get('/{*splat}', (_req, res) => {
-    res.sendFile(path.join(distDir, 'index.html'));
-  });
+  app.get('/{*splat}', (_req, res) => res.sendFile(path.join(distDir, 'index.html')));
 }
 
 app.listen(PORT, () => {
-  console.log(`PlanWerk API server draait op http://localhost:${PORT}`);
+  console.log(`PlanWerk V2 API server draait op http://localhost:${PORT}`);
 });

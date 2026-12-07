@@ -48,19 +48,42 @@ export function saveDB(data = cache) {
   fs.renameSync(tmpFile, DB_FILE);
 }
 
+export const DEFAULT_STUDY_WINDOWS = {
+  1: { enabled: true, start: '15:45', end: '21:30' }, // Ma
+  2: { enabled: true, start: '15:45', end: '21:30' }, // Di
+  3: { enabled: true, start: '14:30', end: '21:30' }, // Wo
+  4: { enabled: true, start: '15:45', end: '21:30' }, // Do
+  5: { enabled: true, start: '15:30', end: '20:30' }, // Vr
+  6: { enabled: true, start: '10:30', end: '17:00' }, // Za
+  0: { enabled: true, start: '11:00', end: '18:00' }, // Zo
+};
+
+export const DEFAULT_DISTRACTIONS = [
+  { id: 'dis-phone', name: 'Telefoon / Meldingen', fix: 'Leg telefoon in een andere kamer of op Niet Storen', hits: 0 },
+  { id: 'dis-social', name: 'TikTok / Instagram / YouTube', fix: 'Sluit alle tabbladen en zet app-limiet aan', hits: 0 },
+  { id: 'dis-chat', name: 'WhatsApp / Discord', fix: 'Zet meldingen uit tijdens een focusblok', hits: 0 },
+  { id: 'dis-noise', name: 'Omgevingsgeluid / Praten', fix: 'Zet Focus-geluid (bruine ruis) aan met koptelefoon', hits: 0 },
+  { id: 'dis-tired', name: 'Vermoeidheid / Honger', fix: 'Pak eerst water en een korte pauze', hits: 0 },
+];
+
 export function createDefaultUserData(name) {
   return {
     onboarded: false,
     profile: {
       name: name || 'Leerling',
+      theme: 'light',
       schoolEndTime: '15:30',
       studyEndTime: '21:30',
       eveningReviewTime: '20:00',
+      dinnerEnabled: true,
+      dinnerStart: '18:00',
+      dinnerEnd: '18:45',
       concentrationMinutes: 30,
       baseConcentrationMinutes: 30,
       breakShortMinutes: 5,
       breakLongMinutes: 15,
       sportBufferMinutes: 30,
+      studyWindowsByDay: structuredClone(DEFAULT_STUDY_WINDOWS),
       lastAfterSchoolCheckDate: null,
       lastEndOfDayReviewDate: null,
     },
@@ -80,6 +103,17 @@ export function createDefaultUserData(name) {
       importedEvents: [],
       manualEvents: [],
     },
+    // V2: Schoolrooster (lessen per weekdag 1..5)
+    schoolTimetable: [],
+    // V2: Toetsweek planners
+    examWeeks: [],
+    // V2: Vakanties & vrije dagen
+    vacations: [],
+    // V2: Afleidingspunten & focus-logs
+    distractions: structuredClone(DEFAULT_DISTRACTIONS),
+    distractionLogs: [],
+    // V2: Snelle brain-dump notities tijdens focus
+    scratchpadNotes: [],
     sessions: [],
     aiHistory: {
       concentrationSamples: [],
@@ -88,12 +122,33 @@ export function createDefaultUserData(name) {
   };
 }
 
+function hydrateV2Defaults(data) {
+  if (!data.profile.studyWindowsByDay) {
+    data.profile.studyWindowsByDay = structuredClone(DEFAULT_STUDY_WINDOWS);
+  }
+  if (data.profile.dinnerEnabled === undefined) {
+    data.profile.dinnerEnabled = true;
+    data.profile.dinnerStart = '18:00';
+    data.profile.dinnerEnd = '18:45';
+  }
+  if (!data.profile.theme) data.profile.theme = 'light';
+  if (!Array.isArray(data.schoolTimetable)) data.schoolTimetable = [];
+  if (!Array.isArray(data.examWeeks)) data.examWeeks = [];
+  if (!Array.isArray(data.vacations)) data.vacations = [];
+  if (!Array.isArray(data.distractions)) data.distractions = structuredClone(DEFAULT_DISTRACTIONS);
+  if (!Array.isArray(data.distractionLogs)) data.distractionLogs = [];
+  if (!Array.isArray(data.scratchpadNotes)) data.scratchpadNotes = [];
+  return data;
+}
+
 export function getUserData(userId) {
   const db = loadDB();
   if (!db.userData[userId]) {
     const user = db.users.find((u) => u.id === userId);
     db.userData[userId] = createDefaultUserData(user?.name);
     saveDB(db);
+  } else {
+    hydrateV2Defaults(db.userData[userId]);
   }
   return db.userData[userId];
 }
@@ -102,7 +157,7 @@ export function updateUserData(userId, updater) {
   const db = loadDB();
   const current = getUserData(userId);
   const updated = typeof updater === 'function' ? updater(current) : updater;
-  db.userData[userId] = updated || current;
+  db.userData[userId] = hydrateV2Defaults(updated || current);
   saveDB(db);
   return db.userData[userId];
 }

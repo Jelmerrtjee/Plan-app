@@ -131,6 +131,24 @@ export default function DailyBriefing({ state, onStartTask, onOpenAfterSchool, o
         ) : (
           <div className="timeline">
             {timeline.map((item, idx) => {
+              if (item.type === 'class') {
+                return (
+                  <div key={`cls-${idx}`} className="timeline-item is-class">
+                    <div className="timeline-time">
+                      {item.startTime}
+                      <span>tot {item.endTime}</span>
+                    </div>
+                    <div className="timeline-main">
+                      <div className="timeline-title-row">
+                        <span className="timeline-title">{item.title}</span>
+                        <span className="tag">Schoolrooster</span>
+                      </div>
+                    </div>
+                    <div />
+                  </div>
+                );
+              }
+
               if (item.type === 'event') {
                 return (
                   <div key={`ev-${idx}`} className="timeline-item is-event">
@@ -140,14 +158,20 @@ export default function DailyBriefing({ state, onStartTask, onOpenAfterSchool, o
                     </div>
                     <div className="timeline-main">
                       <div className="timeline-title-row">
-                        <Dumbbell size={15} />
+                        {item.isSport && <Dumbbell size={15} />}
                         <span className="timeline-title">{item.title}</span>
                         <span className="tag">
-                          {item.source === 'google_calendar' ? 'Google Agenda' : 'Sport / Activiteit'}
+                          {item.isDinner
+                            ? 'Avondeten'
+                            : item.source === 'google_calendar'
+                            ? 'Google Agenda'
+                            : 'Sport / Activiteit'}
                         </span>
                       </div>
                       <div className="timeline-meta">
-                        Vrijgehouden inclusief {profile?.sportBufferMinutes || 30} min buffer
+                        {item.isDinner
+                          ? 'Vrijgehouden voor avondeten'
+                          : `Vrijgehouden inclusief ${profile?.sportBufferMinutes || 30} min buffer`}
                       </div>
                     </div>
                     <div />
