@@ -23,6 +23,7 @@ import {
   ShieldAlert,
   Sun,
   Table,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { api, getStoredToken, setStoredToken } from './api';
@@ -41,6 +42,7 @@ import StudyChat from './components/StudyChat';
 import SubjectsManager from './components/SubjectsManager';
 import ResourcesManager from './components/ResourcesManager';
 import CalendarSports from './components/CalendarSports';
+import AccountSettings from './components/AccountSettings';
 import FocusTimerModal from './components/FocusTimerModal';
 import AfterSchoolModal from './components/AfterSchoolModal';
 import EndOfDayModal from './components/EndOfDayModal';
@@ -92,6 +94,7 @@ const NAV_GROUPS = [
       { id: 'subjects', label: 'Vakken', icon: BookOpen },
       { id: 'resources', label: 'Hulpmiddelen', icon: FolderOpen },
       { id: 'calendar', label: 'Tijden, Sport & Vakantie', icon: Calendar },
+      { id: 'account', label: 'Account & Beveiliging', icon: UserCog },
     ],
   },
 ];
@@ -385,6 +388,9 @@ export default function App() {
           {activeTab === 'subjects' && <SubjectsManager state={state} onStateChange={setState} />}
           {activeTab === 'resources' && <ResourcesManager state={state} onStateChange={setState} />}
           {activeTab === 'calendar' && <CalendarSports state={state} onStateChange={setState} onToast={showToast} />}
+          {activeTab === 'account' && (
+            <AccountSettings state={state} onStateChange={setState} onLogout={handleLogout} onToast={showToast} />
+          )}
         </main>
       </div>
 

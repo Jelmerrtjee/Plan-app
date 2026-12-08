@@ -69,6 +69,7 @@ function buildFullState(userId, userAccount) {
       id: userAccount.id,
       email: userAccount.email,
       name: userData.profile?.name || userAccount.name,
+      createdAt: userAccount.createdAt || null,
     },
     onboarded: userData.onboarded,
     profile: userData.profile,
@@ -145,6 +146,74 @@ app.post('/api/auth/login', (req, res) => {
   }
   const token = createToken({ userId: user.id, email: user.email });
   res.json({ token, state: buildFullState(user.id, user) });
+});
+
+app.get('/api/auth/me', authMiddleware, (req, res) => {
+  const user = getUser(req.user.userId);
+  if (!user) return res.status(404).json({ error: 'Account niet gevonden.' });
+  res.json({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    createdAt: user.createdAt || null,
+  });
+});
+
+app.put('/api/auth/account', authMiddleware, (req, res) => {
+  const { name, email } = req.body || {};
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanName || !cleanEmail || !cleanEmail.includes('@')) {
+    return res.status(400).json({ error: 'Vul een geldige naam en e-mailadres in.' });
+  }
+  const db = loadDB();
+  const user = db.users.find((u) => u.id === req.user.userId);
+  if (!user) return res.status(404).json({ error: 'Account niet gevonden.' });
+
+  if (cleanEmail !== user.email && db.users.some((u) => u.email === cleanEmail && u.id !== user.id)) {
+    return res.status(409).json({ error: 'Dit e-mailadres is al in gebruik.' });
+  }
+
+  user.name = cleanName;
+  user.email = cleanEmail;
+  saveDB(db);
+  updateUserData(user.id, (data) => {
+    data.profile.name = cleanName;
+    return data;
+  });
+
+  const token = createToken({ userId: user.id, email: user.email });
+  res.json({ token, state: buildFullState(user.id, user) });
+});
+
+app.put('/api/auth/password', authMiddleware, (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (!currentPassword || !newPassword || newPassword.length < 6) {
+    return res.status(400).json({ error: 'Nieuw wachtwoord moet minimaal 6 tekens bevatten.' });
+  }
+  const db = loadDB();
+  const user = db.users.find((u) => u.id === req.user.userId);
+  if (!user) return res.status(404).json({ error: 'Account niet gevonden.' });
+  if (!verifyPassword(currentPassword, user.passwordHash)) {
+    return res.status(401).json({ error: 'Huidig wachtwoord klopt niet.' });
+  }
+  user.passwordHash = hashPassword(newPassword);
+  saveDB(db);
+  res.json({ ok: true });
+});
+
+app.delete('/api/auth/account', authMiddleware, (req, res) => {
+  const { password } = req.body || {};
+  const db = loadDB();
+  const user = db.users.find((u) => u.id === req.user.userId);
+  if (!user) return res.status(404).json({ error: 'Account niet gevonden.' });
+  if (!verifyPassword(password || '', user.passwordHash)) {
+    return res.status(401).json({ error: 'Wachtwoord klopt niet. Account niet verwijderd.' });
+  }
+  db.users = db.users.filter((u) => u.id !== user.id);
+  delete db.userData[user.id];
+  saveDB(db);
+  res.json({ ok: true });
 });
 
 // ==================== STATE & PROFILE ====================

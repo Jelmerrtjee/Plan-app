@@ -1,0 +1,14 @@
+services:
+  planwerk:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+    volumes:
+      - planwerk_data:/app/data
+
+volumes:
+  planwerk_data:
